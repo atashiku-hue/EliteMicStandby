@@ -160,7 +160,8 @@ final class JabraLink {
         reader.start();
         try {
             greet(found);
-            log.add(way.name() + "：通了，型號 " + found.product + "，模式 " + found.mode + "，可切 " + found.modes);
+            log.add(way.name() + "：通了，型號 " + found.product + "，模式 " + found.mode + "，可切 " + found.modes
+                + "，電量 " + found.left + "／" + found.right + "／" + found.both + "，盒 " + found.box);
             return true;
         } catch (IOException | RuntimeException silent) {
             log.add(way.name() + "：接上了，但耳機沒回話，" + reason(silent));
@@ -198,14 +199,16 @@ final class JabraLink {
             byte[] wanted = new byte[events.length];
             wanted[2] = (byte) (events[2] & 0x02);
             wanted[3] = (byte) (events[3] & 0x96);
-            try { write(EVENTS, wanted); } catch (IOException ignored) { /* The screen still refreshes when opened. */ }
+            try { write(EVENTS, wanted); }
+            catch (IOException refused) { trace.add("耳機不主動通知，按耳機切換時畫面不會跟著變：" + reason(refused)); }
         }
     }
     private interface Load { void into(JabraState s) throws IOException; }
     private void step(Load load) {
         if (!state.ready()) return;
         JabraState next = state.copy();
-        try { load.into(next); } catch (IOException | RuntimeException missing) { return; }
+        try { load.into(next); }
+        catch (IOException | RuntimeException missing) { trace.add("這一項沒讀成：" + reason(missing)); return; }
         if (state.ready()) publish(next);
     }
     private int readMode() throws IOException {
@@ -351,7 +354,8 @@ final class JabraLink {
 
     // ---- Wire ----
     private byte[] optional(int topic, int... selector) {
-        try { return read(topic, selector); } catch (IOException missing) { return null; }
+        try { return read(topic, selector); }
+        catch (IOException missing) { trace.add("讀不到 " + Integer.toHexString(topic) + "：" + reason(missing)); return null; }
     }
     private byte[] read(int topic, int... selector) throws IOException {
         Gnp reply = exchange(Gnp.READ, topic, Gnp.bytes(selector), REPLY_MS);

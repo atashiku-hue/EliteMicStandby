@@ -42,6 +42,12 @@ public class JabraLinkTest {
         assertTrue(link.report(), link.report().contains("第一條：接上了，但耳機沒回話"));
         assertTrue(link.report(), link.report().contains("第二條：通了"));
     }
+    @Test public void aMissingBatteryIsExplained() throws Exception {
+        buds.silent.add(0x1202);
+        connect();
+        assertNull(s().left);
+        assertTrue(link.report(), link.report().contains("讀不到 1202"));
+    }
     @Test public void aBusyLineIsTriedAgain() throws Exception {
         buds.busyTimes = 3;
         connect();
