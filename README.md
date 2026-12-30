@@ -1,18 +1,30 @@
 # EliteMicStandby · 耳機聽寫待命
 
-EliteMicStandby prepares an Android Bluetooth headset microphone for dictation and releases the voice route when media or calls take priority. It runs on Android 12 or later. Download the [v0.5.12 debug APK and release notes](https://github.com/atashiku-hue/EliteMicStandby/releases/tag/v0.5.12).
+EliteMicStandby prepares an Android Bluetooth headset microphone for dictation and releases the voice route when media or calls take priority. It runs on Android 12 or later. See [Releases](https://github.com/atashiku-hue/EliteMicStandby/releases) for debug APKs and release notes.
+
+## 騎車模式 · Riding mode（0.6.0）
+
+直接點懸浮球時，錄音會比藍牙麥克風早開始，那一句多半是手機在收。騎車模式把順序倒過來：先開耳機麥克風，再點懸浮球。
+
+1. 開啟騎車模式。音樂放著，按耳機一下暫停。
+2. 聽到「嗶嗶」再點 Typeless 懸浮球。之後不要再按耳機，會變成靜音。
+3. 講完留 12 秒接下一句。沒有下一句，音樂自己接回去。
+
+聽到一聲低音，代表那一句是手機在收：停掉，再點一次。App 首頁會列出最近十句是哪支麥克風收的。點懸浮球要碰手機，請停好車再點；收音時耳機通透可能會關掉。
+
+**Riding mode.** Pausing music from the earbud opens the headset microphone first. Two short beeps mean the microphone is ready; then tap the dictation bubble. One low tone means the phone microphone is recording that phrase. The headset stays ready for 12 seconds between phrases, and music paused this way continues afterwards. Navigation prompts, alarms and gaps between tracks do not open the microphone. Stop the vehicle before touching the phone.
 
 ## 使用方法
 
 1. 連接支援通話的耳機，開啟 App 並確認顯示「自動待命已開啟」。如要保留一般音樂與通透模式，維持預設設定。
-2. 傳統藍牙耳機連線時，App 會嘗試自動準備耳麥。通知顯示「藍牙輸入已列出」後，20 秒內點 Typeless 自己的懸浮球說話。每句結束後可在 12 秒內開始下一句。也可從通知點「準備本次聽寫」。
+2. 傳統藍牙耳機連線時，App 會嘗試自動準備耳麥。通知顯示「耳機麥克風好了」後，20 秒內點 Typeless 自己的懸浮球說話。每句結束後可在 12 秒內開始下一句。也可從通知點「準備本次聽寫」，音樂會先暫停，用完再接回去。
 3. 使用「查看系統收音紀錄」比對錄音輸入。通訊裝置顯示藍牙時，錄音仍可能使用手機麥克風。全機紀錄無法確認錄音屬於哪個 App。
 
 **Quick start.** Connect a headset, enable standby, then use your dictation app’s own controls when the headset input is ready. Media playback, calls and wired or USB microphones take priority. Leaving the voice route open can affect audio quality and battery life.
 
 ## Device testing
 
-On v0.5.11, a ZenFone 11 Ultra running Android 16 with Jabra Elite 10 earbuds successfully entered text via Typeless after YouTube playback and after reopening the app. Android reported both headset and built-in microphone inputs during that period. The input for each transcript remains unverified. The v0.5.12 build passed 53 automated tests and Android lint. Device acceptance for this build is pending. You can report another combination using the [compatibility template](.github/ISSUE_TEMPLATE/compatibility.md).
+On v0.5.11, a ZenFone 11 Ultra running Android 16 with Jabra Elite 10 earbuds successfully entered text via Typeless after YouTube playback and after reopening the app. Android reported both headset and built-in microphone inputs during that period. The input for each transcript remains unverified. Version 0.6.0 has passed automated tests only; riding mode, the ready tones and the music handover have not been confirmed on a device yet. You can report another combination using the [compatibility template](.github/ISSUE_TEMPLATE/compatibility.md).
 
 ## Permissions and diagnostics · 權限與診斷
 

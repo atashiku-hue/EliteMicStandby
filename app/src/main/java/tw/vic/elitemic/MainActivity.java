@@ -12,7 +12,8 @@ import android.content.pm.PackageManager;
 import android.widget.*;
 
 public class MainActivity extends Activity implements SharedPreferences.OnSharedPreferenceChangeListener {
-    private TextView status;
+    private TextView status, sentences;
+    private CheckBox riding;
     private Button enable, disable, prepare;
     private SharedPreferences prefs;
     private int dp(int x) { return Math.round(getResources().getDisplayMetrics().density*x); }
@@ -30,6 +31,22 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         title.setTextSize(26); title.setText("耳機聽寫待命"); box.addView(title);
         status = new TextView(this);
         status.setPadding(0,dp(20),0,dp(20)); status.setTextSize(18); box.addView(status);
+        riding=new CheckBox(this);
+        riding.setText("騎車模式"); riding.setTextSize(20); box.addView(riding);
+        riding.setOnCheckedChangeListener((button,checked) -> {
+            if (checked == Prefs.riding(this)) return; // Changed from the notification.
+            prefs.edit().putBoolean(Prefs.RIDING,checked).apply();
+            if (prefs.getBoolean("enabled",false) && Prefs.permitted(this))
+                startForegroundService(new Intent(this,StandbyService.class));
+        });
+        TextView ridingHelp=new TextView(this);
+        ridingHelp.setPadding(0,0,0,dp(20));
+        ridingHelp.setText("1. 音樂放著，按耳機一下暫停。\n2. 聽到「嗶嗶」再點 Typeless 懸浮球講話。\n3. 講完 12 秒沒有下一句，音樂自己接回去。\n\n聽到一聲低音，代表這句是手機在收：停掉，再點一次。\n嗶嗶之後不要再按耳機，會變成靜音。\n點懸浮球要碰手機，請停好車再點。收音那段時間耳機通透可能會關掉，車聲會變小。");
+        box.addView(ridingHelp);
+        TextView sentencesTitle=new TextView(this);
+        sentencesTitle.setTextSize(18); sentencesTitle.setText("最近聽寫是誰在收"); box.addView(sentencesTitle);
+        sentences=new TextView(this);
+        sentences.setPadding(0,dp(4),0,dp(20)); box.addView(sentences);
         prepare=new Button(this); prepare.setText("準備本次聽寫"); box.addView(prepare);
         prepare.setOnClickListener(v -> startForegroundService(new Intent(this,StandbyService.class).setAction(StandbyService.PREPARE)));
         Button trace = new Button(this);
@@ -53,7 +70,7 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         meter.setText("量目前輸入的音量（六秒）"); box.addView(meter);
         meter.setOnClickListener(v->startActivity(new Intent(this,LevelActivity.class)));
         TextView description = new TextView(this);
-        description.setText("啟用後自動使用已連線的藍牙通話耳機。尚未連線時會等待耳機，系統進入通話時讓路。離開此畫面仍會待命。\n\nTypeless 負責收音。Android 16 以上會先嘗試開啟傳統藍牙耳機的語音通道。較早版本、LE 耳麥或耳機未確認時，會請 Android 把通訊路由與待命音軌指定到耳機。日常待命只保留系統狀態；手動量音量才會詢問麥克風權限，不儲存音檔。偵測到影片或音樂播放時會釋放耳機語音通道。預設使用一般耳機模式，可以聽音樂和使用通透。播放或暫停影片都不會開啟耳麥。勾選下方的「持續開啟耳麥」才會在閒置時保留語音通道。藍牙通話耳機新連線時會自動準備一次。通知顯示就緒後 20 秒內可直接點浮球。逾時回到日常耳機模式，之後直接點 Typeless 可能先用到手機麥克風。可先從通知點「準備本次聽寫」，看到「藍牙輸入已列出」再點浮球。就緒後保留 20 秒等第一句。每句結束後保留 12 秒，可直接再點原浮球。停頓超過 12 秒會恢復一般耳機模式。可在系統收音紀錄比對這次準備後的第一個與最近錄音輸入。藍牙待命可能增加耗電。來電、接上 USB／有線麥克風或停止待命時會釋放。");
+        description.setText("沒開騎車模式時：從通知或上面按「準備本次聽寫」，音樂會先暫停，聽到「嗶嗶」再點懸浮球。每句講完留 12 秒接下一句，時間到就回到一般耳機。直接點懸浮球也可以，但那一句的開頭多半是手機在收。\n\n耳機剛連上時會自動準備一次。來電、接上有線或 USB 麥克風時會讓路。只記錄是哪支麥克風、幾點、幾秒，不錄音，也不連網路。");
         box.addView(description);
         enable=new Button(this); enable.setText("啟用自動待命"); box.addView(enable);
         enable.setOnClickListener(v -> {
@@ -95,6 +112,8 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         status.setText(getString(R.string.standby_status, on ? "自動待命已開啟" : "自動待命已關閉", prefs.getString("status",on ? "啟動中" : "已停止")));
         if(on) status.append("\n\n目前系統公開的錄音輸入（無法辨認是否屬於 Typeless）\n"+
             prefs.getString("observed","目前沒有可見的錄音"));
+        riding.setChecked(Prefs.riding(this));
+        sentences.setText(SentenceLog.report(prefs));
         prepare.setEnabled(on);
         enable.setVisibility(on ? android.view.View.GONE : android.view.View.VISIBLE);
         disable.setVisibility(on ? android.view.View.VISIBLE : android.view.View.GONE);

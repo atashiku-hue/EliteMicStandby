@@ -23,11 +23,17 @@ final class SystemAudioTrace {
     private final SharedPreferences prefs;
     private String recording = "未知", previous;
     private boolean visible;
+    private final SentenceLog sentences;
+
+    SentenceLog.Source source() { return sentences.current(); }
+    void stop() { sentences.changed(null); }
+    void musicGap(long ms) { prefs.edit().putString("musicGap",time()+" 音樂停 "+ms+" 毫秒又接上").apply(); }
 
     SystemAudioTrace(AudioManager audio, BluetoothAdapter bluetooth, SharedPreferences prefs) {
         this.bluetooth = bluetooth;
         this.audio = audio;
         this.prefs = prefs;
+        sentences = new SentenceLog(prefs);
         InputComparison.migrate(prefs);
     }
 
@@ -38,6 +44,7 @@ final class SystemAudioTrace {
     private String firstInput, latestInput;
     void beginPreparation(String trigger) {
         trackingPreparation = true;
+        sentences.trigger(trigger);
         phrases = 0;
         recentPhrases.clear();
         firstInput = latestInput = null;
@@ -53,6 +60,7 @@ final class SystemAudioTrace {
     void finishPreparation(String reason) {
         if (!trackingPreparation) return;
         trackingPreparation = false;
+        sentences.trigger("");
         prefs.edit().putString("prepEnd",time()+(phrases==0 ? " 準備結束，沒有觀察到錄音" : " 本次聽寫準備結束")+"（"+reason+"）").apply();
     }
     private void observePreparedRecording() {
@@ -91,6 +99,7 @@ final class SystemAudioTrace {
         Collections.sort(descriptions);
         visible = !descriptions.isEmpty();
         recording = visible ? String.join("、", descriptions) : "沒有可見錄音";
+        sentences.changed(SentenceLog.of(configs));
         observePreparedRecording();
         sample();
     }
@@ -145,7 +154,7 @@ final class SystemAudioTrace {
     }
     static String report(SharedPreferences prefs) {
         return "耳機聽寫待命 " + BuildConfig.VERSION_NAME + " · Android " + Build.VERSION.RELEASE + "（API " + Build.VERSION.SDK_INT + "） · "
-                + Build.MODEL + "\nHFP 為傳統藍牙通話、A2DP 為媒體，均為手機整體狀態。錄音歸屬與音量未知。\n\n最近一次準備與錄音（全機，排除本工具量測）\n"
+                + Build.MODEL + "\nHFP 為傳統藍牙通話、A2DP 為媒體，均為手機整體狀態。錄音歸屬與音量未知。\n\n最近聽寫是誰在收（新到舊）\n"+SentenceLog.report(prefs)+"\n"+prefs.getString("musicGap","")+"\n\n最近一次準備與錄音（全機，排除本工具量測）\n"
                 + prefs.getString("prepTrigger","按準備")+"："+prefs.getString("prepStart","無")+"｜藍牙輸入與通訊路由確認："+prefs.getString("prepReady","未確認")
                 +"\n首個錄音輸入："+prefs.getString("prepFirst","尚未觀察到")
                 +"\n各段開始時的輸入（最多五段）：\n"+prefs.getString("prepPhrases","尚未觀察到")

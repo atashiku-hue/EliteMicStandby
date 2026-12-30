@@ -80,6 +80,12 @@ final class HeadsetVoiceSession implements BluetoothProfile.ServiceListener {
         }
     }
 
+    /** The physical headset behind an audio port. Ports can be renumbered while HFP opens. */
+    BluetoothDevice deviceFor(AudioDeviceInfo route) {
+        try { return profile == null ? null : match(profile.getConnectedDevices(), route); }
+        catch (SecurityException | IllegalStateException unavailable) { return null; }
+    }
+
     boolean audioConnected(AudioDeviceInfo route) {
         if (profile == null) return false;
         try {

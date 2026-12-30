@@ -1,0 +1,266 @@
+package tw.vic.elitemic;
+
+import android.bluetooth.*;
+import android.content.Context;
+import android.media.*;
+import android.os.Looper;
+import android.view.KeyEvent;
+import java.time.Duration;
+import java.util.List;
+import org.junit.*;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.android.controller.ServiceController;
+import org.robolectric.annotation.Config;
+import org.robolectric.shadow.api.Shadow;
+import org.robolectric.shadows.AudioDeviceInfoBuilder;
+import org.robolectric.util.ReflectionHelpers;
+import static org.junit.Assert.*;
+import static org.robolectric.Shadows.shadowOf;
+
+/** The rider pauses music from the earbud, hears two beeps, then taps the dictation bubble. */
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk=34, shadows=SystemAudioTraceTest.Recording.class)
+public class RidingModeTest {
+    public static class Riding extends HeadsetVoiceTest.NativeModeService {
+        final java.util.ArrayList<Boolean> cues = new java.util.ArrayList<>();
+        @Override void cue(boolean good) { cues.add(good); super.cue(good); }
+    }
+    private Context app;
+    private BluetoothDevice jabra;
+    private BluetoothHeadset profile;
+    private ServiceController<Riding> ctl;
+    private Riding service;
+    private AudioManager audio;
+
+    @Before public void setup() {
+        app = RuntimeEnvironment.getApplication();
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Prefs.REQUIRED);
+        Prefs.of(app).edit().clear().putBoolean("enabled",true).putBoolean(Prefs.RIDING,true).commit();
+        BluetoothAdapter adapter = app.getSystemService(BluetoothManager.class).getAdapter();
+        jabra = adapter.getRemoteDevice("12:34:56:78:90:AB");
+        profile = Shadow.newInstanceOf(BluetoothHeadset.class);
+        shadowOf(profile).addConnectedDevice(jabra);
+        shadowOf(profile).setVoiceRecognitionSupported(true);
+        shadowOf(adapter).setProfileProxy(BluetoothProfile.HEADSET,profile);
+        SystemAudioTraceTest.Recording.input = null;
+        SystemAudioTraceTest.Recording.silenced = false;
+        ctl = Robolectric.buildService(Riding.class).create();
+        service = ctl.get();
+        audio = service.getSystemService(AudioManager.class);
+        shadowOf(audio).setAvailableCommunicationDevices(List.of(port(AudioDeviceInfo.TYPE_BLUETOOTH_SCO,29)));
+        shadowOf(audio).addInputDevice(port(AudioDeviceInfo.TYPE_BLUETOOTH_SCO,37),true);
+        service.onStartCommand(null,0,1);
+        wait(3200);
+        assertFalse(voice());
+    }
+    @After public void stop() { ctl.destroy(); }
+
+    private static AudioDeviceInfo port(int type, int id) {
+        AudioDeviceInfo info = AudioDeviceInfoBuilder.newBuilder().setType(type).build();
+        Object handle = ReflectionHelpers.getField(ReflectionHelpers.getField(info,"mPort"),"mHandle");
+        ReflectionHelpers.setField(handle,"mId",id);
+        return info;
+    }
+    private static AudioDeviceInfo phoneMic() {
+        AudioDeviceInfo mic = port(AudioDeviceInfo.TYPE_BUILTIN_MIC,5);
+        ReflectionHelpers.setField(ReflectionHelpers.getField(mic,"mPort"),"mType",
+            (int) ReflectionHelpers.getStaticField(ReflectionHelpers.loadClass(RidingModeTest.class.getClassLoader(),
+                "android.media.AudioSystem"),"DEVICE_IN_BUILTIN_MIC"));
+        return mic;
+    }
+    private static void wait(int ms) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms)); }
+    private boolean voice() { return profile.isAudioConnected(jabra); }
+    private void music(boolean on) {
+        shadowOf(audio).setIsMusicActive(on);
+        ((AudioManager.AudioPlaybackCallback) ReflectionHelpers.getField(service,"mediaChanges")).onPlaybackConfigChanged(List.of());
+        shadowOf(Looper.getMainLooper()).idle();
+    }
+    private void record(AudioDeviceInfo input) {
+        service.recording = input != null;
+        SystemAudioTraceTest.Recording.input = input;
+        List<AudioRecordingConfiguration> now = input == null ? List.of()
+            : List.of(shadowOf(audio).createActiveRecordingConfiguration(37,MediaRecorder.AudioSource.MIC,"private.app"));
+        ((AudioManager.AudioRecordingCallback) ReflectionHelpers.getField(service,"recordings")).onRecordingConfigChanged(now);
+        shadowOf(Looper.getMainLooper()).idle();
+    }
+    private AudioDeviceInfo headsetMic() { return port(AudioDeviceInfo.TYPE_BLUETOOTH_SCO,37); }
+    private long playKeys() {
+        return shadowOf(audio).getDispatchedMediaKeyEvents().stream()
+            .filter(e -> e.getKeyCode() == KeyEvent.KEYCODE_MEDIA_PLAY && e.getAction() == KeyEvent.ACTION_DOWN).count();
+    }
+    private String sentences() { return Prefs.of(app).getString(SentenceLog.KEY,""); }
+
+    @Test public void pausingMusicOpensHeadsetBeepsAndMusicReturnsAfterThePhrase() {
+        music(true); wait(5000);
+        music(false);
+        wait(1000);
+        assertTrue("The microphone must be open before the bubble is tapped",voice());
+        assertEquals(List.of(true),service.cues);
+        record(headsetMic()); wait(6000); record(null);
+        wait(7000);
+        assertTrue("Still open for the next phrase",voice());
+        record(headsetMic()); wait(3000); record(null);
+        assertEquals(0,playKeys());
+        wait(14000);
+        assertFalse(voice());
+        assertEquals("Paused music continues once",1,playKeys());
+        assertEquals("Only one ready signal",List.of(true),service.cues);
+        String[] log = sentences().split("\n");
+        assertEquals(2,log.length);
+        assertTrue(log[0],log[0].contains("耳機　3 秒　按耳機暫停音樂"));
+        assertTrue(log[1],log[1].contains("耳機　6 秒"));
+    }
+    @Test public void pausingWithoutSpeakingLeavesMusicPaused() {
+        music(true); wait(2000); music(false); wait(1000);
+        assertTrue(voice());
+        wait(22000);
+        assertFalse(voice());
+        assertEquals(0,playKeys());
+    }
+    @Test public void outsideRidingModePauseDoesNothing() {
+        Prefs.of(app).edit().putBoolean(Prefs.RIDING,false).commit();
+        music(true); wait(2000); music(false); wait(5000);
+        assertFalse(voice());
+        assertTrue(service.cues.isEmpty());
+    }
+    @Test public void gapBetweenTracksIsNotAPause() {
+        for (int i=0;i<4;i++) {
+            music(true); wait(3000);
+            music(false); wait(600);
+            assertFalse(voice());
+        }
+        music(true); wait(3000);
+        assertFalse(voice());
+        assertTrue(service.cues.isEmpty());
+    }
+    @Test public void navigationPromptIsNotAPause() {
+        music(true); wait(2000);
+        shadowOf(audio).setActivePlaybackConfigurationsFor(List.of(new AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE).build()));
+        music(false); wait(3000);
+        shadowOf(audio).setActivePlaybackConfigurationsFor(List.of());
+        music(false); wait(900);
+        assertFalse(voice());
+        music(true); wait(1000);
+        assertTrue(service.cues.isEmpty());
+    }
+    @Test public void musicStartingAgainWinsImmediately() {
+        music(true); wait(2000); music(false); wait(1000);
+        assertTrue(voice());
+        music(true);
+        assertFalse(voice());
+        wait(30000);
+        assertEquals(0,playKeys());
+    }
+    @Test public void callDuringPreparationDoesNotRestartMusic() {
+        music(true); wait(2000); music(false); wait(1000);
+        record(headsetMic()); wait(2000); record(null);
+        audio.setMode(AudioManager.MODE_IN_CALL); wait(3000);
+        assertFalse(voice());
+        audio.setMode(AudioManager.MODE_NORMAL); wait(30000);
+        assertEquals(0,playKeys());
+    }
+    @Test public void prepareButtonPausesMusicThenGivesItBack() {
+        Prefs.of(app).edit().putBoolean(Prefs.RIDING,false).commit();
+        music(true);
+        assertTrue(service.prepareOnce());
+        assertNotNull(shadowOf(audio).getLastAudioFocusRequest());
+        assertFalse(voice());
+        wait(300); music(false); wait(500);
+        assertTrue(voice());
+        assertEquals(List.of(true),service.cues);
+        assertNull(shadowOf(audio).getLastAbandonedAudioFocusRequest());
+        record(headsetMic()); wait(4000); record(null); wait(13000);
+        assertFalse(voice());
+        assertNotNull(shadowOf(audio).getLastAbandonedAudioFocusRequest());
+        assertEquals("The player continues by itself",0,playKeys());
+    }
+    @Test public void playerThatIgnoresTheRequestIsLeftAlone() {
+        music(true);
+        assertTrue(service.prepareOnce());
+        wait(5000);
+        assertFalse(voice());
+        assertNotNull(shadowOf(audio).getLastAbandonedAudioFocusRequest());
+        assertTrue(service.cues.isEmpty());
+    }
+    @Test public void tappingTheBubbleDirectlyWarnsAndTheNextPhraseUsesTheHeadset() {
+        music(true); wait(5000);
+        // The dictation app starts recording and the player stops at the same moment.
+        shadowOf(audio).setIsMusicActive(false);
+        record(phoneMic());
+        wait(500);
+        assertTrue("No idle delay while someone is already speaking",voice());
+        wait(1500);
+        assertEquals("One low tone: the phone is recording",List.of(false),service.cues);
+        assertTrue(Prefs.of(app).getString("status","").contains("手機在收"));
+        record(null);
+        music(true);  // The player resumes when dictation ends...
+        assertNotNull(shadowOf(audio).getLastAudioFocusRequest());
+        assertTrue("...and is asked to pause again",voice());
+        wait(200); music(false); wait(4000);
+        assertTrue("Ready for the retry",voice());
+        record(headsetMic()); wait(5000); record(null);
+        wait(14000);
+        assertFalse(voice());
+        assertNotNull(shadowOf(audio).getLastAbandonedAudioFocusRequest());
+        String[] log = sentences().split("\n");
+        assertTrue(log[0],log[0].contains("耳機　5 秒"));
+        assertTrue(log[1],log[1].contains("手機　2 秒"));
+    }
+    @Test public void switchingMicrophoneInsideOnePhraseIsWrittenDown() {
+        record(phoneMic()); wait(2000);
+        record(headsetMic()); wait(3000);
+        record(null);
+        assertTrue(sentences(),sentences().contains("手機 → 耳機（第 2 秒換）　5 秒　直接點懸浮球"));
+        assertFalse(sentences().contains("private.app"));
+    }
+    @Test public void notificationTogglesRidingMode() {
+        var toggle = new android.content.Intent(StandbyService.TOGGLE_RIDING);
+        service.onStartCommand(toggle,0,2); wait(100);
+        assertFalse(Prefs.riding(app));
+        service.onStartCommand(toggle,0,3); wait(100);
+        assertTrue(Prefs.riding(app));
+        assertTrue(Prefs.of(app).getString("status","").startsWith("騎車模式"));
+    }
+    @Test public void musicThatDoesNotComeBackAfterADirectTapIsContinued() {
+        music(true); wait(5000);
+        shadowOf(audio).setIsMusicActive(false);
+        record(phoneMic()); wait(4000); record(null);
+        assertEquals(0,playKeys());
+        wait(14000);
+        assertEquals(1,playKeys());
+    }
+    @Test public void headsetPortRenumberedWhileOpeningStillBecomesReady() {
+        music(true); wait(3000); music(false); wait(690);
+        shadowOf(profile).setVoiceRecognitionSupported(true);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(5)); // Not opened yet.
+        assertFalse(voice());
+        shadowOf(audio).removeInputDevice(headsetMic(),false);
+        shadowOf(audio).setInputDevices(List.of());
+        wait(100);
+        assertTrue(service.cues.isEmpty());
+        shadowOf(audio).setAvailableCommunicationDevices(List.of());
+        ReflectionHelpers.callInstanceMethod(StandbyService.class,service,"evaluate");
+        shadowOf(audio).setAvailableCommunicationDevices(List.of(port(AudioDeviceInfo.TYPE_BLUETOOTH_SCO,47)));
+        shadowOf(audio).addInputDevice(port(AudioDeviceInfo.TYPE_BLUETOOTH_SCO,55),true);
+        wait(1500);
+        assertTrue(voice());
+        assertEquals(List.of(true),service.cues);
+        assertEquals(47,audio.getCommunicationDevice().getId());
+    }
+    @Test public void headsetOpensAtOnceWhenMusicStopsShortlyAfterDictationBegins() {
+        for (boolean riding : new boolean[]{true,false}) {
+            Prefs.of(app).edit().putBoolean(Prefs.RIDING,riding).commit();
+            music(true); wait(5000);
+            record(phoneMic()); wait(300);
+            assertFalse("Music still owns the headset",voice());
+            music(false); wait(50);
+            assertTrue("0.5.12 waited 2.5 seconds here",voice());
+            record(null); wait(15000);
+            assertFalse(voice());
+        }
+    }
+}

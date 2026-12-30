@@ -24,12 +24,30 @@ public class StandbyService extends Service {
     private boolean requested, listening, receiverOn, devicesOn, modeOn, routeOn, recordingsOn;
     private int requestedId=-1;
     static final String PREPARE = "prepareOnce";
+    private static final String AUTOMATIC = "藍牙重連自動準備";
     private static final long PREPARE_MS = 20000;
     private static final long BETWEEN_PHRASES_MS = 12000;
     private int preparedDevice = -1;
     private boolean preparationConfirmed, preparedRecording, betweenPhrases;
     private BluetoothDevice automaticHeadset;
+
+    // Riding mode: pausing music from the earbud means "I am about to speak".
+    static final String TOGGLE_RIDING = "toggleRiding";
+    // Starting value. It only has to outlast the gap between two tracks; the report shows real gaps for tuning.
+    private static final long PAUSE_CONFIRM_MS = 700;
+    private static final long PAUSE_REQUEST_MS = 3000;
+    private static final long MEDIA_GRACE_MS = 1500;
+    private static final long SOURCE_CHECK_MS = 1000;
+    private boolean mediaWasPlaying, stoppedByDictation, resumeMusic, resumePending, dictated, cueWhenReady, sourceChecked;
+    private long pausedSince = -1, pauseRequestDeadline, mediaGraceUntil;
+    private AudioFocusRequest musicHold;
+    private final Runnable pauseCheck = this::queue;
+    private final Runnable checkSource = this::checkSource;
+    private final Runnable playMusic = this::playMusic;
+
     private final Runnable expirePreparation = () -> {
+        // Only restart music that the rider paused in order to dictate, and only after a phrase was spoken.
+        resumePending = betweenPhrases && resumeMusic && dictated;
         cancelPreparation(betweenPhrases ? "句間等待結束" : preparationConfirmed ? "就緒後等待首句逾時" : "等待藍牙就緒逾時");
         queue();
     };
@@ -44,6 +62,117 @@ public class StandbyService extends Service {
         automaticHeadset = null;
         preparedRecording = betweenPhrases = false;
         preparationConfirmed = false;
+        main.removeCallbacks(checkSource);
+        resumeMusic = dictated = cueWhenReady = sourceChecked = false;
+        mediaGraceUntil = 0;
+        releaseMusic();
+    }
+
+    /** Asks well-behaved players to pause. Giving the focus back lets them continue by themselves. */
+    private boolean holdMusic() {
+        if (musicHold != null) return true;
+        AudioFocusRequest request = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            .setOnAudioFocusChangeListener(change -> { }, main).build();
+        if (audio.requestAudioFocus(request) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return false;
+        musicHold = request;
+        mediaGraceUntil = SystemClock.elapsedRealtime() + MEDIA_GRACE_MS;
+        return true;
+    }
+    private void releaseMusic() {
+        if (musicHold == null) return;
+        audio.abandonAudioFocusRequest(musicHold);
+        musicHold = null;
+    }
+    private void playMusic() {
+        if (!listening || preparedDevice >= 0 || playingMedia() || visibleRecording() || callBusy()) return;
+        for (int action : new int[]{android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.ACTION_UP})
+            audio.dispatchMediaKeyEvent(new android.view.KeyEvent(action, android.view.KeyEvent.KEYCODE_MEDIA_PLAY));
+    }
+
+    // A navigation prompt, alarm or call sound also interrupts music. That is not the rider asking to speak.
+    private boolean interruptedByAnotherSound() {
+        for (AudioPlaybackConfiguration player : audio.getActivePlaybackConfigurations()) {
+            switch (player.getAudioAttributes().getUsage()) {
+                case AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE:
+                case AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY:
+                case AudioAttributes.USAGE_ASSISTANT:
+                case AudioAttributes.USAGE_ALARM:
+                case AudioAttributes.USAGE_NOTIFICATION_RINGTONE:
+                case AudioAttributes.USAGE_VOICE_COMMUNICATION:
+                    return true;
+                default:
+                    break;
+            }
+        }
+        return false;
+    }
+    private void watchPause(boolean call) {
+        if (playingMedia()) {
+            if (pausedSince >= 0) trace.musicGap(SystemClock.elapsedRealtime() - pausedSince);
+            mediaWasPlaying = true;
+            pausedSince = -1;
+            return;
+        }
+        if (!mediaWasPlaying) return;
+        if (Prefs.riding(this) && preparedDevice < 0 && visibleRecording()) stoppedByDictation = true;
+        if (!Prefs.riding(this) || call || pauseRequestDeadline != 0 || preparedDevice >= 0
+                || hasExternalMicrophone() || visibleRecording() || interruptedByAnotherSound()) {
+            mediaWasPlaying = false;
+            pausedSince = -1;
+            return;
+        }
+        long now = SystemClock.elapsedRealtime();
+        if (pausedSince < 0) pausedSince = now;
+        long remaining = PAUSE_CONFIRM_MS - (now - pausedSince);
+        if (remaining > 0) {
+            main.removeCallbacks(pauseCheck);
+            main.postDelayed(pauseCheck, remaining);
+            return;
+        }
+        mediaWasPlaying = false;
+        pausedSince = -1;
+        AudioDeviceInfo target = target(audio.getCommunicationDevice());
+        if (target == null) return;
+        reconnectDeadline = 0;
+        beginPreparation(target, "按耳機暫停音樂");
+        resumeMusic = true;
+    }
+    // "Prepare" was pressed while music was playing: wait until the player has really stopped.
+    private void checkPauseRequest(boolean call) {
+        if (pauseRequestDeadline == 0) return;
+        AudioDeviceInfo target = call || hasExternalMicrophone() ? null : target(audio.getCommunicationDevice());
+        if (target != null && !playingMedia()) {
+            pauseRequestDeadline = 0;
+            mediaWasPlaying = false;
+            beginPreparation(target, "按準備，先暫停音樂");
+        } else if (target == null || SystemClock.elapsedRealtime() >= pauseRequestDeadline) {
+            pauseRequestDeadline = 0;
+            releaseMusic();
+            android.widget.Toast.makeText(this,"音樂沒有停下來，請先手動暫停再按一次",android.widget.Toast.LENGTH_SHORT).show();
+        } else {
+            main.removeCallbacks(pauseCheck);
+            main.postDelayed(pauseCheck, 200);
+        }
+    }
+
+    /** Two short beeps: speak now. One low tone: the phone's own microphone is recording this phrase. */
+    void cue(boolean good) {
+        try {
+            ToneGenerator tone = new ToneGenerator(AudioManager.STREAM_VOICE_CALL, 80);
+            tone.startTone(good ? ToneGenerator.TONE_PROP_ACK : ToneGenerator.TONE_PROP_NACK);
+            main.postDelayed(tone::release, 1000);
+        } catch (RuntimeException unavailable) { /* The notification still shows the state. */ }
+    }
+    private void checkSource() {
+        if (!listening || preparedDevice < 0 || !preparationConfirmed || !visibleRecording() || sourceChecked) return;
+        SentenceLog.Source source = trace.source();
+        if (source == SentenceLog.Source.UNKNOWN) return;
+        sourceChecked = true;
+        boolean phone = source == SentenceLog.Source.PHONE;
+        if (Prefs.riding(this)) cue(!phone);
+        if (phone) report("這句是手機在收。點懸浮球停掉，再點一次就換耳機收");
     }
     private BluetoothDevice connectedHeadset;
     private long reconnectDeadline;
@@ -63,22 +192,37 @@ public class StandbyService extends Service {
             return;
         }
         reconnectDeadline = 0;
-        beginPreparation(port, "藍牙重連自動準備");
+        beginPreparation(port, AUTOMATIC);
         automaticHeadset = connectedHeadset;
     }
 
     boolean prepareOnce() {
-        if (!listening || callBusy() || hasExternalMicrophone() || playingMedia() || visibleRecording()) return false;
+        if (!listening || callBusy() || hasExternalMicrophone() || visibleRecording()) return false;
         AudioDeviceInfo target = target(audio.getCommunicationDevice());
         if (target == null) return false;
         reconnectDeadline = 0;
+        if (playingMedia()) {
+            if (!holdMusic()) return false;
+            pauseRequestDeadline = SystemClock.elapsedRealtime() + PAUSE_REQUEST_MS;
+            report("正在暫停音樂");
+            queue();
+            return true;
+        }
         beginPreparation(target, "按準備");
         return true;
     }
     private void beginPreparation(AudioDeviceInfo target, String trigger) {
-        automaticHeadset = null;
+        AudioFocusRequest held = musicHold; // Starting must not hand the music back.
+        musicHold = null;
         if (preparedDevice != target.getId()) cancelPreparation("新的準備取代前一次");
+        musicHold = held;
+        yieldingToMedia = false; // The rider is waiting. Do not add the quiet time used for idle recovery.
+        mediaQuietSince = -1;
+        resumePending = resumeMusic = dictated = sourceChecked = false;
+        cueWhenReady = !AUTOMATIC.equals(trigger);
+        main.removeCallbacks(playMusic);
         preparedDevice = target.getId();
+        automaticHeadset = target.getType() == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ? voice.deviceFor(target) : null;
         lastRecordingSeen = -1;
         preparedRecording = betweenPhrases = false;
         preparationConfirmed = false;
@@ -125,11 +269,19 @@ public class StandbyService extends Service {
             preparationConfirmed = true;
             trace.confirmPreparation();
             main.removeCallbacks(expirePreparation);
-            main.postDelayed(expirePreparation, PREPARE_MS);
+            if (visibleRecording()) {
+                // Dictation began before the headset was ready, so check who is really recording.
+                main.removeCallbacks(checkSource);
+                main.postDelayed(checkSource, SOURCE_CHECK_MS);
+            } else {
+                main.postDelayed(expirePreparation, PREPARE_MS);
+                if (cueWhenReady) cue(true);
+            }
         }
+        if (sourceChecked && preparedRecording && trace.source() == SentenceLog.Source.PHONE) return; // Keep the warning visible.
         if (betweenPhrases) report("可直接點浮球繼續聽寫，停頓 12 秒後恢復一般耳機模式");
-        else if (preparedRecording) report("本次準備中已觀察到錄音，實際來源可查系統收音紀錄");
-        else report("藍牙輸入已列出，可以點浮球；實際錄音來源待確認");
+        else if (preparedRecording) report("正在聽寫，這句是誰收的可看 App 首頁");
+        else report("耳機麥克風好了，現在可以點懸浮球講話");
     }
     private String lastStatus="";
     private boolean multipleHeadsets;
@@ -199,6 +351,14 @@ public class StandbyService extends Service {
         }
         return false;
     }
+    private boolean waitingForMusicToStop() {
+        if (preparedDevice < 0 || musicHold == null || !playingMedia()) return false;
+        long remaining = mediaGraceUntil - SystemClock.elapsedRealtime();
+        if (remaining <= 0) return false;
+        main.removeCallbacks(pauseCheck);
+        main.postDelayed(pauseCheck, remaining);
+        return true;
+    }
     private boolean shouldYieldToMedia() {
         if (playingMedia()) {
             yieldingToMedia = true;
@@ -223,20 +383,29 @@ public class StandbyService extends Service {
     boolean visibleRecording() { return !audio.getActiveRecordingConfigurations().isEmpty(); }
 
     private boolean nativeIdle() {
+        if (preparedDevice < 0 && !Prefs.keepVoiceReady(this) && visibleRecording() && !playingMedia()) {
+            AudioDeviceInfo port = target(audio.getCommunicationDevice());
+            if (port != null) {
+                beginPreparation(port, "直接點懸浮球");
+                resumeMusic = stoppedByDictation; // Some players do not continue by themselves.
+            }
+            stoppedByDictation = false;
+        }
         if (preparedDevice >= 0) {
             boolean recording = visibleRecording();
-            if (!preparationConfirmed && recording) {
-                // Recording beat readiness.
-                cancelPreparation("錄音早於藍牙就緒");
-            } else {
-                if (recording != preparedRecording) {
-                    preparedRecording = recording;
-                    betweenPhrases = !recording;
-                    main.removeCallbacks(expirePreparation);
-                    if (betweenPhrases) main.postDelayed(expirePreparation, BETWEEN_PHRASES_MS);
+            if (recording != preparedRecording) {
+                preparedRecording = recording;
+                betweenPhrases = !recording;
+                main.removeCallbacks(expirePreparation);
+                if (betweenPhrases) {
+                    dictated = true;
+                    sourceChecked = false;
+                    // Without this the music comes back and the next phrase starts on the phone again.
+                    if (Prefs.riding(this)) holdMusic();
+                    main.postDelayed(expirePreparation, BETWEEN_PHRASES_MS);
                 }
-                return false;
             }
+            return false;
         }
         if (Prefs.keepVoiceReady(this)) {
             lastRecordingSeen = -1;
@@ -286,6 +455,8 @@ public class StandbyService extends Service {
             .setContentIntent(open).setOnlyAlertOnce(true).setOngoing(true)
             .addAction(new Notification.Action.Builder(null,"準備本次聽寫",PendingIntent.getService(this,3,
                 new Intent(this,StandbyService.class).setAction(PREPARE),PendingIntent.FLAG_IMMUTABLE)).build())
+            .addAction(new Notification.Action.Builder(null,Prefs.riding(this)?"關騎車模式":"開騎車模式",PendingIntent.getService(this,4,
+                new Intent(this,StandbyService.class).setAction(TOGGLE_RIDING),PendingIntent.FLAG_IMMUTABLE)).build())
             .addAction(new Notification.Action.Builder(null,"停止",stop).build()).build();
     }
     private void report(String s){
@@ -301,8 +472,12 @@ public class StandbyService extends Service {
         try{
             startForeground(1,notification(lastStatus.isEmpty()?"啟動中":lastStatus));
             if(!listening) registerEvents();
+            if(intent!=null && TOGGLE_RIDING.equals(intent.getAction())) {
+                Prefs.of(this).edit().putBoolean(Prefs.RIDING,!Prefs.riding(this)).apply();
+                lastStatus="";
+            }
             if(intent!=null && PREPARE.equals(intent.getAction()) && !prepareOnce())
-                android.widget.Toast.makeText(this,"請先暫停媒體、結束錄音並連上藍牙耳機",android.widget.Toast.LENGTH_SHORT).show();
+                android.widget.Toast.makeText(this,"請先結束錄音或通話，並連上藍牙耳機",android.widget.Toast.LENGTH_SHORT).show();
             queue();return START_STICKY;
         }catch(RuntimeException e){
             stopWithError(e);return START_NOT_STICKY;
@@ -361,11 +536,13 @@ public class StandbyService extends Service {
             trace.sample();
             boolean call=callBusy();
             checkReconnect(call);
+            watchPause(call);
+            checkPauseRequest(call);
             if (preparedDevice >= 0) {
                 AudioDeviceInfo candidate = target(audio.getCommunicationDevice());
                 if (call) cancelPreparation("通話或通訊模式優先");
                 else if (hasExternalMicrophone()) cancelPreparation("USB 或有線麥克風優先");
-                else if (playingMedia()) cancelPreparation("系統仍偵測到媒體播放");
+                else if (playingMedia() && !waitingForMusicToStop()) cancelPreparation("系統仍偵測到媒體播放");
                 else if (candidate == null || candidate.getId() != preparedDevice) {
                     // During HFP negotiation the same headset may disappear or return under another audio port.
                     // Keep the original preparation deadline. Explicit disconnection still cancels immediately.
@@ -397,10 +574,16 @@ public class StandbyService extends Service {
                 release();
                 voice.reset();
                 policy.reset();
-                report("日常模式：已讓出語音通道，可使用原生通透與媒體；等待系統出現錄音");
+                report(Prefs.riding(this) ? "騎車模式：按耳機暫停音樂，聽到嗶嗶再點懸浮球"
+                    : "日常模式：已讓出語音通道，可使用原生通透與媒體；等待系統出現錄音");
+                if (resumePending) {
+                    resumePending = false;
+                    main.removeCallbacks(playMusic);
+                    main.postDelayed(playMusic, 800); // Same settling time as the Bluetooth broadcasts above.
+                }
                 return;
             }
-            if (!call && shouldYieldToMedia()) {
+            if (!call && !waitingForMusicToStop() && shouldYieldToMedia()) {
                 release();
                 voice.reset();
                 policy.reset();
@@ -540,6 +723,8 @@ public class StandbyService extends Service {
     }
     @Override public void onDestroy(){
         cancelPreparation("待命服務已停止");
+        releaseMusic();
+        if(trace!=null) trace.stop();
         listening=false;main.removeCallbacksAndMessages(null);
         if(receiverOn) unregisterReceiver(events);
         if(playbackRegistered) audio.unregisterAudioPlaybackCallback(mediaChanges);
