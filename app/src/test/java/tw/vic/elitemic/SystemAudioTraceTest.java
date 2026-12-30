@@ -120,11 +120,14 @@ public class SystemAudioTraceTest {
                 .putString("lastVisibleRecording","傳統藍牙 SCO（系統已靜音）").commit();
         try (var ctl=Robolectric.buildActivity(MainActivity.class).setup()) {
             var activity=ctl.get();
+            activity.open(1); // Dictation page.
             java.util.ArrayList<android.view.View> hits=new java.util.ArrayList<>();
             activity.getWindow().getDecorView().findViewsWithText(hits,"查看系統收音紀錄",
                     android.view.View.FIND_VIEWS_WITH_TEXT);
             assertEquals(1,hits.size());
-            hits.get(0).performClick();
+            android.view.View row=hits.get(0);
+            while(!row.isClickable()) row=(android.view.View)row.getParent();
+            row.performClick();
             var dialog=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
             shadowOf(Looper.getMainLooper()).idle();

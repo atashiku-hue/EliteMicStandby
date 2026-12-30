@@ -1,0 +1,91 @@
+package tw.vic.elitemic;
+
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.os.Looper;
+import android.view.View;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.time.Duration;
+import org.junit.*;
+import org.junit.runner.RunWith;
+import org.robolectric.*;
+import org.robolectric.android.controller.ActivityController;
+import org.robolectric.annotation.*;
+import static org.junit.Assert.*;
+import static org.robolectric.Shadows.shadowOf;
+
+/** Opens every page against the simulated earbuds. With SCREENS=folder the pages are also saved as pictures. */
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 34, qualifiers = "w411dp-h891dp-xhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+public class ScreensTest {
+    private FakeElite10 buds;
+    private JabraLink link;
+    @Before public void connect() {
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Prefs.REQUIRED);
+        Prefs.of(RuntimeEnvironment.getApplication()).edit().clear().putBoolean("introduced", true).commit();
+        buds = new FakeElite10();
+        link = new JabraLink(buds);
+        JabraLink.replace(link);
+    }
+    @After public void hangUp() { link.close(); JabraLink.replace(null); }
+
+    private void settle(java.util.function.BooleanSupplier done) throws Exception {
+        for (int i = 0; i < 400 && !done.getAsBoolean(); i++) { Thread.sleep(10); shadowOf(Looper.getMainLooper()).idle(); }
+        shadowOf(Looper.getMainLooper()).idle();
+        assertTrue(done.getAsBoolean());
+    }
+    private ActivityController<MainActivity> open() throws Exception {
+        ActivityController<MainActivity> c = Robolectric.buildActivity(MainActivity.class).setup();
+        settle(() -> link.state().firmware != null && link.state().buttons.size() == 14);
+        Thread.sleep(100);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200));
+        return c;
+    }
+    private void picture(MainActivity activity, String name) throws Exception {
+        String folder = System.getenv("SCREENS");
+        View root = activity.getWindow().getDecorView();
+        shadowOf(Looper.getMainLooper()).idle();
+        if (folder == null) return;
+        Bitmap bitmap = Bitmap.createBitmap(root.getWidth(), root.getHeight(), Bitmap.Config.ARGB_8888);
+        root.draw(new Canvas(bitmap));
+        try (FileOutputStream out = new FileOutputStream(new File(folder, name + ".png"))) { bitmap.compress(Bitmap.CompressFormat.PNG, 100, out); }
+    }
+    private void tour(String theme) throws Exception {
+        try (ActivityController<MainActivity> c = open()) {
+            MainActivity a = c.get();
+            Prefs.of(a).edit().putBoolean("enabled", true).putString("status", "等候耳機")
+                .putString(StandbyService.STAGE, StandbyService.IDLE).putBoolean(Prefs.RIDING, true)
+                .putString(SentenceLog.KEY, "12-30 18:42:10　耳機　9 秒　按耳機暫停音樂\n12-30 18:40:02　手機 → 耳機（第 3 秒換）　14 秒　直接點懸浮球\n12-30 18:31:55　手機　6 秒　直接點懸浮球").commit();
+            picture(a, theme + "-1-buds");
+            link.setMode(JabraState.MODE_HEARTHROUGH);
+            settle(() -> link.state().mode == JabraState.MODE_HEARTHROUGH && link.state().pendingMode == 0);
+            Prefs.of(a).edit().putString(StandbyService.STAGE, StandbyService.READY).commit();
+            picture(a, theme + "-2-buds-through");
+            a.open(1);
+            picture(a, theme + "-3-dictation");
+            Prefs.of(a).edit().putString(StandbyService.STAGE, StandbyService.PHONE).putString("status", "這句是手機在收。點懸浮球停掉，再點一次就換耳機收").commit();
+            picture(a, theme + "-4-dictation-phone");
+            a.open(2);
+            picture(a, theme + "-5-settings");
+            a.open(3);
+            picture(a, theme + "-6-eq");
+            a.open(4);
+            picture(a, theme + "-7-buttons");
+        }
+    }
+    @Test public void everyPageOpensInDaylight() throws Exception { tour("light"); }
+    @Test @Config(qualifiers = "w411dp-h891dp-night-xhdpi") public void everyPageOpensAtNight() throws Exception { tour("dark"); }
+    @Test @Config(qualifiers = "w360dp-h1900dp-night-xhdpi") public void longPagesFitANarrowPhone() throws Exception { tour("tall"); }
+    @Test public void withoutEarbudsTheReasonIsShown() throws Exception {
+        buds.unreachable = new java.io.IOException("off");
+        try (ActivityController<MainActivity> c = Robolectric.buildActivity(MainActivity.class).setup()) {
+            settle(() -> link.state().phase == JabraState.Phase.FAILED);
+            picture(c.get(), "light-8-trouble");
+            java.util.ArrayList<View> found = new java.util.ArrayList<>();
+            c.get().getWindow().getDecorView().findViewsWithText(found, "把 Jabra Sound+ 關掉", View.FIND_VIEWS_WITH_TEXT);
+            assertEquals(1, found.size());
+        }
+    }
+}

@@ -7,12 +7,28 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <queries><package android:name="com.jabra.moments"/></queries>
     <application android:label="耳機聽寫待命" android:allowBackup="false" android:dataExtractionRules="@xml/backup_policy"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar" android:icon="@drawable/headset">
+        android:theme="@android:style/Theme.DeviceDefault.DayNight" android:icon="@drawable/headset">
         <activity android:name=".LevelActivity" android:exported="false"/>
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
         </activity>
+        <!-- No screen of its own. The alias is off until the person turns on the headset gesture. -->
+        <activity android:name=".VoiceCommand" android:exported="false" android:theme="@android:style/Theme.NoDisplay"
+            android:excludeFromRecents="true" android:taskAffinity="" android:showWhenLocked="true"/>
+        <activity-alias android:name=".HeadsetGesture" android:targetActivity=".VoiceCommand" android:exported="true"
+            android:enabled="false" android:label="耳機聽寫待命">
+            <intent-filter><action android:name="android.intent.action.VOICE_COMMAND"/><category android:name="android.intent.category.DEFAULT"/></intent-filter>
+        </activity-alias>
+        <service android:name=".ModeTile" android:exported="true" android:label="降噪／通透" android:icon="@drawable/headset"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE"/></intent-filter>
+        </service>
+        <service android:name=".PrepareTile" android:exported="true" android:label="準備聽寫" android:icon="@drawable/headset"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE"/></intent-filter>
+        </service>
         <service android:name=".StandbyService" android:exported="false" android:foregroundServiceType="connectedDevice"/>
         <receiver android:name=".Boot" android:exported="false">
             <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/><action android:name="android.intent.action.MY_PACKAGE_REPLACED"/></intent-filter>

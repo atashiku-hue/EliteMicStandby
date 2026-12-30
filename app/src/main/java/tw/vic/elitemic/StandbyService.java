@@ -109,6 +109,11 @@ public class StandbyService extends Service {
         return false;
     }
     private void watchPause(boolean call) {
+        if (SystemClock.elapsedRealtime() < ignoreMediaUntil) {
+            mediaWasPlaying = false;
+            pausedSince = -1;
+            return;
+        }
         if (playingMedia()) {
             if (pausedSince >= 0) trace.musicGap(SystemClock.elapsedRealtime() - pausedSince);
             mediaWasPlaying = true;
@@ -459,6 +464,18 @@ public class StandbyService extends Service {
                 new Intent(this,StandbyService.class).setAction(TOGGLE_RIDING),PendingIntent.FLAG_IMMUTABLE)).build())
             .addAction(new Notification.Action.Builder(null,"停止",stop).build()).build();
     }
+    static final String STAGE = "stage", IDLE = "idle", OPENING = "opening", READY = "ready", HEADSET = "headset", PHONE = "phone";
+    private void publishStage() {
+        SentenceLog.Source source = visibleRecording() ? trace.source() : SentenceLog.Source.UNKNOWN;
+        String stage = source == SentenceLog.Source.PHONE ? PHONE
+            : source == SentenceLog.Source.HEADSET ? HEADSET
+            : preparedDevice < 0 && pauseRequestDeadline == 0 ? IDLE
+            : preparationConfirmed ? READY : OPENING;
+        SharedPreferences prefs = Prefs.of(this);
+        if (!stage.equals(prefs.getString(STAGE, ""))) prefs.edit().putString(STAGE, stage).apply();
+    }
+    /** Our own locating sound ends like paused music. It must not open the microphone. */
+    static volatile long ignoreMediaUntil;
     private void report(String s){
         if(s.equals(lastStatus)) return;
         lastStatus=s;
@@ -530,6 +547,10 @@ public class StandbyService extends Service {
         return null;
     }
     private void evaluate(){
+        decide();
+        if (listening) publishStage();
+    }
+    private void decide(){
         if(!listening) return;
         if(!Prefs.permitted(this)){stopWithError(new SecurityException("permission revoked"));return;}
         try{
@@ -722,6 +743,7 @@ public class StandbyService extends Service {
         }
     }
     @Override public void onDestroy(){
+        Prefs.of(this).edit().putString(STAGE,IDLE).apply();
         cancelPreparation("待命服務已停止");
         releaseMusic();
         if(trace!=null) trace.stop();

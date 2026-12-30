@@ -27,15 +27,19 @@ public final class LevelActivity extends Activity {
         return id>0 && id==meterId && SystemClock.elapsedRealtime()<ignoreUntil;
     }
     @Override public void onCreate(Bundle saved) {
+        requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
         super.onCreate(saved);
-        LinearLayout box=new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        int pad=Math.round(20*getResources().getDisplayMetrics().density);
-        box.setPadding(pad,pad,pad,pad);
-        state=new TextView(this);
+        Ui ui=new Ui(this);
+        ui.paintBars(this);
+        LinearLayout box=ui.column();
+        box.setBackgroundColor(ui.page);
+        box.setPadding(ui.dp(20),ui.dp(20),ui.dp(20),ui.dp(20));
+        box.addView(ui.strong("量目前輸入的音量",24));
+        LinearLayout card=ui.card(box);
+        state=ui.text("",16,ui.text);
         state.setText("先結束浮球聽寫。按開始後先安靜兩秒，再依提示說話四秒。量測使用系統預設錄音輸入，只保留裝置與音量數字。");
-        box.addView(state);
-        start=new Button(this); start.setText("開始六秒量測"); box.addView(start);
+        card.addView(state,Ui.fill());
+        start=ui.button("開始六秒量測",true); card.addView(start,ui.below(14));
         start.setOnClickListener(v -> {
             if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)
                 requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},1);
