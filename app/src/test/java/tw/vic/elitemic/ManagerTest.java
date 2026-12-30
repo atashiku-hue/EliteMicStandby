@@ -28,6 +28,7 @@ public class ManagerTest {
         shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Prefs.REQUIRED);
         prefs = Prefs.of(RuntimeEnvironment.getApplication());
         prefs.edit().clear().putBoolean("introduced", true).commit();
+        JabraLink.pauseMs = 5;
         buds = new FakeElite10();
         link = new JabraLink(buds);
         JabraLink.replace(link);

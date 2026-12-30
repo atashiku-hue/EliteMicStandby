@@ -16,7 +16,24 @@ import java.util.concurrent.*;
 final class JabraLink {
     interface Listener { void jabraChanged(); }
     interface Pipe extends Closeable { InputStream in() throws IOException; OutputStream out() throws IOException; }
-    interface Source { Pipe open(JabraState state) throws IOException; }
+    /** One way to reach the earbuds. A line may open and still lead to something that does not answer. */
+    interface Way { String name(); Pipe open() throws IOException; }
+    interface Source {
+        /** Names the headset in the state and lists the ways to reach it, best first. */
+        List<Way> ways(JabraState state, Trace trace) throws IOException;
+    }
+    /** What happened while connecting, in plain lines. No address, serial number or sound. */
+    static final class Trace {
+        private final StringBuilder lines = new StringBuilder();
+        private final long start = android.os.SystemClock.elapsedRealtime();
+        synchronized void add(String line) {
+            if (lines.length() > 6000) return;
+            lines.append(String.format(Locale.ROOT, "%6.1f 秒  ", (android.os.SystemClock.elapsedRealtime() - start) / 1000.0)).append(line).append('\n');
+        }
+        @Override public synchronized String toString() { return lines.toString(); }
+    }
+    private volatile Trace trace = new Trace();
+    String report() { String text = trace.toString(); return text.isEmpty() ? "還沒有連過" : text; }
     static final class Refused extends IOException {
         final int code;
         Refused(int code) { super("耳機不接受這個設定"); this.code = code; }
@@ -28,6 +45,9 @@ final class JabraLink {
         SLEEP = 0x1390, ANNOUNCEMENTS = 0x133a, PAUSE_10 = 0x138e, PAUSE_85T = 0x1383, EVENTS = 0x0d4c,
         BUTTONS = 0x139a, BUTTON_DEFAULTS = 0x139b, BUTTON_CONTEXTS = 0x13ad, SPOTIFY = 0x13e5, ASSISTANT = 0x0d4d;
     private static final long REPLY_MS = 1800, WRITE_MS = 350, SETTLE_MS = 600, HANG_UP_MS = 8000;
+    // The earbuds accept one line at a time and may need a moment to give the last one up.
+    private static final int ROUNDS = 3;
+    static long pauseMs = 1500;
 
     @SuppressLint("StaticFieldLeak") private static JabraLink shared; // Holds the application context only.
     static synchronized JabraLink get(Context context) {
@@ -93,31 +113,64 @@ final class JabraLink {
     }
 
     private void open() {
-        Pipe opened = null;
+        Trace log = trace = new Trace();
+        log.add("App " + BuildConfig.VERSION_NAME + "，" + android.os.Build.MODEL + "，Android " + android.os.Build.VERSION.RELEASE);
+        JabraState found = state.copy();
+        String problem = "耳機有連上手機，但設定那條線沒有回應。多半是 Jabra Sound+ 還在背景佔著";
         try {
-            JabraState found = state.copy();
-            opened = source.open(found);
-            pipe = opened;
-            Pipe reading = opened;
-            Thread reader = new Thread(() -> listen(reading), "jabra-read");
-            reader.setDaemon(true);
-            reader.start();
-            greet(found);
-            if (state.phase != JabraState.Phase.CONNECTING) { drop(opened); return; } // Closed meanwhile.
-            found.phase = JabraState.Phase.READY;
-            publish(found);
-            loadRest();
+            List<Way> ways = source.ways(found, log);
+            for (int round = 1; round <= ROUNDS; round++) {
+                for (Way way : ways) {
+                    if (state.phase != JabraState.Phase.CONNECTING) return; // Closed on purpose meanwhile.
+                    if (answers(way, found, log)) {
+                        if (state.phase != JabraState.Phase.CONNECTING) { drop(pipe); return; }
+                        found.phase = JabraState.Phase.READY;
+                        found.problem = null;
+                        publish(found);
+                        loadRest();
+                        log.add("設定讀完：等化器" + (state.eq == null ? "沒有" : "有") + "，按鍵 " + state.buttons.size() + " 個，韌體 " + state.firmware);
+                        return;
+                    }
+                    Thread.sleep(pauseMs);
+                }
+                int next = round + 1;
+                if (round < ROUNDS) update(s -> s.problem = "第 " + next + " 次試");
+            }
+        } catch (InterruptedException stopped) { Thread.currentThread().interrupt(); return;
         } catch (IOException | RuntimeException failed) {
-            drop(opened);
-            if (state.phase == JabraState.Phase.OFF) return; // Closed on purpose meanwhile.
-            JabraState next = new JabraState();
-            next.phase = JabraState.Phase.FAILED;
-            next.name = state.name;
-            next.problem = failed instanceof Problem ? failed.getMessage()
-                : failed instanceof SecurityException ? "還沒允許「附近裝置」權限"
-                : "讀不到耳機的設定。戴上耳機，把 Jabra Sound+ 關掉，再試一次";
-            publish(next);
+            log.add("停在這裡：" + reason(failed));
+            problem = failed instanceof Problem ? failed.getMessage()
+                : failed instanceof SecurityException ? "還沒允許「附近裝置」權限" : problem;
         }
+        if (state.phase == JabraState.Phase.OFF) return;
+        JabraState next = new JabraState();
+        next.phase = JabraState.Phase.FAILED;
+        next.name = found.name;
+        next.problem = problem;
+        next.busy = !found.name.isEmpty(); // The headset is there; its control line did not answer.
+        publish(next);
+    }
+    private boolean answers(Way way, JabraState found, Trace log) {
+        Pipe opened;
+        try { opened = way.open(); }
+        catch (IOException | RuntimeException failed) { log.add(way.name() + "：接不上，" + reason(failed)); return false; }
+        pipe = opened;
+        Thread reader = new Thread(() -> listen(opened), "jabra-read");
+        reader.setDaemon(true);
+        reader.start();
+        try {
+            greet(found);
+            log.add(way.name() + "：通了，型號 " + found.product + "，模式 " + found.mode + "，可切 " + found.modes);
+            return true;
+        } catch (IOException | RuntimeException silent) {
+            log.add(way.name() + "：接上了，但耳機沒回話，" + reason(silent));
+            drop(opened);
+            return false;
+        }
+    }
+    private static String reason(Throwable failed) {
+        String text = failed.getMessage();
+        return failed.getClass().getSimpleName() + (text == null ? "" : "（" + text.replaceAll("(?i)([0-9a-f]{2}:){3,5}[0-9a-f]{2}", "＊") + "）");
     }
     private void greet(JabraState s) throws IOException {
         byte[] id = read(PRODUCT);
@@ -218,6 +271,7 @@ final class JabraLink {
             } catch (IOException | RuntimeException failed) {
                 problem = failed instanceof Problem || failed instanceof Refused ? failed.getMessage() : "沒有收到耳機確認，請再試一次";
             }
+            trace.add("改設定：" + (problem == null ? "耳機確認了" : problem) + "，模式 " + next.mode);
             if (!state.ready()) return;
             next.pendingMode = 0;
             next.problem = problem;
@@ -342,7 +396,8 @@ final class JabraLink {
         } catch (IOException ended) { /* Handled below, together with a normal end. */ }
         if (pipe != line) return; // We hung up ourselves.
         drop(line);
-        if (!state.ready()) return; // open() reports the failure.
+        if (!state.ready()) return; // answers() reports the failure.
+        trace.add("線斷了");
         JabraState next = new JabraState();
         next.phase = JabraState.Phase.FAILED;
         next.problem = "耳機斷線了，或收進盒子";
@@ -367,25 +422,49 @@ final class JabraLink {
     @SuppressLint("MissingPermission") // Checked before the link is used; revocation is reported as a sentence.
     static final class BluetoothSource implements Source {
         private static final UUID SERIAL_PORT = UUID.fromString("00001101-0000-1000-8000-00805f9b34fb");
-        private static final long CONNECT_MS = 5000;
+        private static final long CONNECT_MS = 6000;
         private final Context context;
         BluetoothSource(Context context) { this.context = context; }
 
-        @Override public Pipe open(JabraState state) throws IOException {
+        @Override public List<Way> ways(JabraState state, Trace trace) throws IOException {
             if (!Prefs.permitted(context)) throw new Problem("還沒允許「附近裝置」權限");
             BluetoothManager manager = context.getSystemService(BluetoothManager.class);
             BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
             if (adapter == null || !adapter.isEnabled()) throw new Problem("手機藍牙沒有開");
-            BluetoothDevice device = connected(adapter);
+            BluetoothDevice device = connected(adapter, trace);
             String name = device.getName();
             state.name = name == null ? "" : name;
-            Pipe line = tryOpen(() -> device.createInsecureRfcommSocketToServiceRecord(SERIAL_PORT));
-            if (line == null) line = tryOpen(() -> device.createRfcommSocketToServiceRecord(SERIAL_PORT));
-            for (int channel : new int[]{29, 3}) if (line == null) line = tryOpen(() -> numbered(device, channel));
-            if (line == null) throw new IOException("no serial port");
-            return line;
+            android.os.ParcelUuid[] services = device.getUuids();
+            StringBuilder known = new StringBuilder();
+            if (services != null) for (android.os.ParcelUuid service : services) known.append(service.getUuid().toString(), 4, 8).append(' ');
+            trace.add("耳機「" + state.name + "」，服務 " + (known.length() == 0 ? "沒列出" : known.toString().trim()));
+            return List.of(
+                way("標準序列埠", () -> device.createInsecureRfcommSocketToServiceRecord(SERIAL_PORT)),
+                way("29 號線", () -> numbered(device, 29)),
+                way("標準序列埠（加密）", () -> device.createRfcommSocketToServiceRecord(SERIAL_PORT)),
+                way("3 號線", () -> numbered(device, 3)));
         }
-        private BluetoothDevice connected(BluetoothAdapter adapter) throws IOException {
+        private BluetoothDevice connected(BluetoothAdapter adapter, Trace trace) throws IOException {
+            // A phone may use the earbuds for music or LE Audio without listing them as a call headset.
+            Map<String, Integer> profiles = new LinkedHashMap<>();
+            profiles.put("通話", BluetoothProfile.HEADSET);
+            profiles.put("音樂", BluetoothProfile.A2DP);
+            if (android.os.Build.VERSION.SDK_INT >= 33) profiles.put("LE Audio", BluetoothProfile.LE_AUDIO);
+            List<BluetoothDevice> devices = new ArrayList<>();
+            for (Map.Entry<String, Integer> profile : profiles.entrySet()) {
+                List<BluetoothDevice> listed = listed(adapter, profile.getValue());
+                trace.add(profile.getKey() + "連著 " + listed.size() + " 副");
+                for (BluetoothDevice device : listed) if (!devices.contains(device)) devices.add(device);
+            }
+            if (devices.isEmpty()) throw new Problem("耳機沒有連上手機");
+            for (BluetoothDevice device : devices) {
+                String name = device.getName();
+                if (name != null && (name.toLowerCase(Locale.ROOT).contains("jabra") || name.toLowerCase(Locale.ROOT).contains("elite"))) return device;
+            }
+            if (devices.size() == 1) return devices.get(0); // It may have been renamed.
+            throw new Problem("連著的耳機裡沒有 Jabra");
+        }
+        private List<BluetoothDevice> listed(BluetoothAdapter adapter, int profile) {
             BlockingQueue<List<BluetoothDevice>> found = new ArrayBlockingQueue<>(1);
             boolean asked = adapter.getProfileProxy(context, new BluetoothProfile.ServiceListener() {
                 @Override public void onServiceConnected(int id, BluetoothProfile proxy) {
@@ -395,30 +474,32 @@ final class JabraLink {
                     found.offer(devices);
                 }
                 @Override public void onServiceDisconnected(int id) { }
-            }, BluetoothProfile.HEADSET);
+            }, profile);
             List<BluetoothDevice> devices = null;
             try { if (asked) devices = found.poll(3, TimeUnit.SECONDS); }
             catch (InterruptedException stopped) { Thread.currentThread().interrupt(); }
-            if (devices == null || devices.isEmpty()) throw new Problem("耳機沒有連上手機");
-            for (BluetoothDevice device : devices) {
-                String name = device.getName();
-                if (name != null && (name.toLowerCase(Locale.ROOT).contains("jabra") || name.toLowerCase(Locale.ROOT).contains("elite"))) return device;
-            }
-            if (devices.size() == 1) return devices.get(0); // It may have been renamed.
-            throw new Problem("連著的耳機裡沒有 Jabra");
+            return devices == null ? List.of() : devices;
         }
         private interface Factory { BluetoothSocket create() throws Exception; }
         // Fixed channels have no public method. They are only tried after the standard way failed.
         private static BluetoothSocket numbered(BluetoothDevice device, int channel) throws Exception {
             return (BluetoothSocket) device.getClass().getMethod("createInsecureRfcommSocket", int.class).invoke(device, channel);
         }
-        private static Pipe tryOpen(Factory factory) {
+        private static Way way(String name, Factory factory) {
+            return new Way() {
+                @Override public String name() { return name; }
+                @Override public Pipe open() throws IOException { return line(factory); }
+            };
+        }
+        private static Pipe line(Factory factory) throws IOException {
             BluetoothSocket socket;
-            try { socket = factory.create(); } catch (Exception unavailable) { return null; }
+            try { socket = factory.create(); }
+            catch (java.lang.reflect.InvocationTargetException inside) { throw new IOException("手機不給用：" + inside.getCause(), inside); }
+            catch (Exception unavailable) { throw new IOException("手機不給用：" + unavailable.getClass().getSimpleName(), unavailable); }
             CountDownLatch done = new CountDownLatch(1);
-            boolean[] ok = new boolean[1];
+            Throwable[] refused = new Throwable[1];
             Thread connecting = new Thread(() -> {
-                try { socket.connect(); ok[0] = true; } catch (IOException | RuntimeException refused) { /* Try the next way. */ }
+                try { socket.connect(); } catch (IOException | RuntimeException failed) { refused[0] = failed; }
                 done.countDown();
             }, "jabra-connect");
             connecting.setDaemon(true);
@@ -426,9 +507,9 @@ final class JabraLink {
             boolean finished = false;
             try { finished = done.await(CONNECT_MS, TimeUnit.MILLISECONDS); }
             catch (InterruptedException stopped) { Thread.currentThread().interrupt(); }
-            if (!finished || !ok[0]) {
+            if (!finished || refused[0] != null) {
                 try { socket.close(); } catch (IOException ignored) { }
-                return null;
+                throw !finished ? new IOException("等 " + CONNECT_MS / 1000 + " 秒沒有回應") : new IOException(refused[0].getMessage(), refused[0]);
             }
             return new Pipe() {
                 @Override public InputStream in() throws IOException { return socket.getInputStream(); }

@@ -31,7 +31,7 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
     private LinearLayout batteries, troubleCard, modeCard, eqCard, strengthBox;
     private SeekBar strength;
     private EqView preview;
-    private Button stripButton;
+    private Button stripButton, closeSoundPlus;
     private ImageView stripIcon;
 
     // Dictation page
@@ -178,13 +178,16 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         LinearLayout actions = ui.row();
         Button again = ui.button("再試一次", true);
         again.setOnClickListener(v -> { if (Prefs.permitted(this)) link.connect(); else requestPermissions(Prefs.REQUIRED, 1); });
-        Button bluetooth = ui.button("藍牙設定", false);
-        bluetooth.setOnClickListener(v -> launch(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS)));
+        Button copy = ui.button("複製紀錄", false);
+        copy.setOnClickListener(v -> copyConnection());
         actions.addView(again, Ui.share());
         LinearLayout.LayoutParams gap = Ui.share();
         gap.leftMargin = ui.dp(10);
-        actions.addView(bluetooth, gap);
+        actions.addView(copy, gap);
         troubleCard.addView(actions, ui.below(14));
+        closeSoundPlus = ui.button("去把 Sound+ 強制停止", false);
+        closeSoundPlus.setOnClickListener(v -> launch(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", SOUND_PLUS, null))));
+        troubleCard.addView(closeSoundPlus, ui.below(10));
 
         LinearLayout strip = ui.card(column);
         LinearLayout stripRow = ui.row();
@@ -332,6 +335,18 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
                 .setPrimaryClip(ClipData.newPlainText("系統收音紀錄", report))).show();
     }
 
+    private String connectionReport() {
+        return "Sound+：" + (soundPlusInstalled() ? "有裝" : "沒裝") + "\n" + link.report();
+    }
+    private void copyConnection() {
+        getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("耳機連線紀錄", connectionReport()));
+        Toast.makeText(this, "已複製，貼到 Claude 對話就好", Toast.LENGTH_LONG).show();
+    }
+    private boolean soundPlusInstalled() {
+        try { getPackageManager().getPackageInfo(SOUND_PLUS, 0); return true; }
+        catch (PackageManager.NameNotFoundException absent) { return false; }
+    }
+
     // ---- Settings page ----
     private void buildSettings(LinearLayout column) {
         title(column, "設定");
@@ -369,6 +384,8 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         ui.heading(about, "關於");
         ui.line(about, "App 版本").value.setText(BuildConfig.VERSION_NAME);
         firmware = ui.line(about, "耳機韌體");
+        ui.line(about, "耳機連線紀錄").note("連不上或設定沒反應時，看卡在哪一步").opens(() -> dialog().setTitle("耳機連線紀錄")
+            .setMessage(connectionReport()).setNegativeButton("關閉", null).setPositiveButton("複製", (dialog, which) -> copyConnection()).show());
         ui.line(about, "授權和出處").opens(() -> dialog().setTitle("授權和出處").setMessage(CREDITS).setPositiveButton("關閉", null).show());
         about.addView(ui.text("不錄音、不連網路。只記錄是哪支麥克風、幾點、幾秒。", 14, ui.quiet), ui.below(8));
     }
@@ -495,7 +512,7 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         boolean ready = s.ready();
         int mode = s.pendingMode != 0 ? s.pendingMode : s.mode;
         name.setText(ready ? s.title() : s.name.isEmpty() ? "藍牙耳機" : s.name);
-        connection.setText(ready ? s.charging ? "已連線，充電中" : "已連線" : s.phase == JabraState.Phase.CONNECTING ? "正在讀耳機設定…" : "還沒連上");
+        connection.setText(ready ? s.charging ? "已連線，充電中" : "已連線" : s.phase == JabraState.Phase.CONNECTING ? "正在讀耳機設定…" + (s.problem == null ? "" : s.problem) : "還沒連上");
         connection.setTextColor(ready ? ui.mint : ui.quiet);
         buds.show(mode, ready);
         show(batteries, ready);
@@ -507,7 +524,8 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
             bars[i].show(values[i], low);
         }
         show(troubleCard, s.phase == JabraState.Phase.FAILED || s.phase == JabraState.Phase.OFF);
-        trouble.setText(s.problem != null ? s.problem + "。" : Prefs.permitted(this) ? "戴上耳機再按「再試一次」。" : "要先允許「附近裝置」，才找得到耳機。");
+        trouble.setText(s.problem != null ? s.problem + (s.busy ? "。只滑掉不算關，要按「強制停止」。回來這裡會自己再試。" : "。") : Prefs.permitted(this) ? "戴上耳機再按「再試一次」。" : "要先允許「附近裝置」，才找得到耳機。");
+        show(closeSoundPlus, s.busy && soundPlusInstalled());
         show(modeCard, ready && s.modes != 0);
         for (Map.Entry<Integer, LinearLayout> entry : modes.entrySet()) {
             LinearLayout box = entry.getValue();

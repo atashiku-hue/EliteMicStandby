@@ -15,11 +15,11 @@ EliteMicStandby manages Jabra Elite 10 earbuds and prepares their microphone for
 | 韌體更新、空間音效、改耳機名稱 | — | ✓ |
 | 先開耳機麥克風給聽寫用、記錄是哪支麥克風在收 | ✓ | — |
 
-每次改設定都會再讀一次耳機，畫面顯示的是耳機回報的值。耳機沒有套用，畫面會改回去並說明。兩個 App 搶同一條藍牙線，用這支之前先把 Sound+ 關掉；要用 Sound+ 時，從「設定 → 讓出連線，打開 Sound+」過去。離開 App 約 8 秒會自動讓出。
+每次改設定都會再讀一次耳機，畫面顯示的是耳機回報的值。耳機沒有套用，畫面會改回去並說明。兩個 App 搶同一條藍牙線，用這支之前要到手機設定把 Sound+「強制停止」，只滑掉不算；連不上時首頁有按鈕直接帶過去，也能複製連線紀錄看卡在哪一步。要用 Sound+ 時，從「設定 → 讓出連線，打開 Sound+」過去。離開 App 約 8 秒會自動讓出。
 
 只有 Elite 10 和 Elite 85t 可以改設定，其他型號只顯示讀得到的內容。
 
-**Earbud manager.** Battery, sound mode, hear-through level, five-band equalizer, button actions, on-ear pause, prompts and sleep timer are read from the earbuds over Bluetooth serial, and every change is read back before it is shown as done. Settings can be changed only on the Elite 10 and Elite 85t. Close Sound+ first; both apps need the same connection.
+**Earbud manager.** Battery, sound mode, hear-through level, five-band equalizer, button actions, on-ear pause, prompts and sleep timer are read from the earbuds over Bluetooth serial, and every change is read back before it is shown as done. Settings can be changed only on the Elite 10 and Elite 85t. Force-stop Sound+ first; both apps need the same connection. If it fails, the home page shows why and offers a connection log without addresses.
 
 ## 騎車模式 · Riding mode（0.6.0）
 
@@ -44,7 +44,7 @@ EliteMicStandby manages Jabra Elite 10 earbuds and prepares their microphone for
 
 ## Device testing
 
-On v0.5.11, a ZenFone 11 Ultra running Android 16 with Jabra Elite 10 earbuds successfully entered text via Typeless after YouTube playback and after reopening the app. Android reported both headset and built-in microphone inputs during that period. The input for each transcript remains unverified. Versions 0.6.0 and 0.7.0 have passed automated tests only. Riding mode, the ready tones, the music handover and the connection to the earbuds' settings have not been confirmed on a device yet. You can report another combination using the [compatibility template](.github/ISSUE_TEMPLATE/compatibility.md).
+On v0.5.11, a ZenFone 11 Ultra running Android 16 with Jabra Elite 10 earbuds successfully entered text via Typeless after YouTube playback and after reopening the app. Android reported both headset and built-in microphone inputs during that period. The input for each transcript remains unverified. Version 0.7.0 did not work in its first try on a phone. Versions 0.6.0 and 0.7.1 have passed automated tests only. Riding mode, the ready tones, the music handover and the connection to the earbuds' settings have not been confirmed on a device yet. You can report another combination using the [compatibility template](.github/ISSUE_TEMPLATE/compatibility.md).
 
 ## Permissions and diagnostics · 權限與診斷
 

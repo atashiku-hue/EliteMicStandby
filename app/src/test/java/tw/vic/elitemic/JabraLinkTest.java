@@ -32,7 +32,31 @@ public class JabraLinkTest {
         link.attach(screen);
         until("connected with all settings",() -> s().ready() && !s().buttons.isEmpty() && buds.writes.contains("d4c: 00 00 02 96"));
     }
-    @After public void hangUp() { link.close(); }
+    @Before public void hurry() { JabraLink.pauseMs = 5; }
+    @After public void hangUp() { link.close(); JabraLink.pauseMs = 1500; }
+
+    @Test public void aLineThatOpensButStaysSilentIsNotTheEnd() throws Exception {
+        buds.deadWays = 1;
+        connect();
+        assertEquals("Jabra Elite 10", s().title());
+        assertTrue(link.report(), link.report().contains("第一條：接上了，但耳機沒回話"));
+        assertTrue(link.report(), link.report().contains("第二條：通了"));
+    }
+    @Test public void aBusyLineIsTriedAgain() throws Exception {
+        buds.busyTimes = 3;
+        connect();
+        assertEquals(4, buds.opened);
+        assertTrue(link.report(), link.report().contains("接不上"));
+    }
+    @Test public void whenNothingAnswersTheReportSaysWhereItStopped() throws Exception {
+        buds.unreachable = new IOException("refused by AA:BB:CC:11:22:33");
+        link.attach(screen);
+        until("gave up", () -> s().phase == JabraState.Phase.FAILED);
+        assertTrue(s().busy);
+        assertEquals(6, buds.opened);
+        assertTrue(link.report(), link.report().contains("refused by"));
+        assertFalse(link.report(), link.report().contains("22:33"));
+    }
 
     @Test public void framesMatchThePublishedBytes() {
         assertArrayEquals(Gnp.bytes(4,9,7,0x88,0x13,0xbe,1,4),Gnp.request(7,Gnp.WRITE,0x13be,Gnp.bytes(1,4)).encode());

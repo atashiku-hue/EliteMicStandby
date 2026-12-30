@@ -25,6 +25,7 @@ public class ScreensTest {
     @Before public void connect() {
         shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Prefs.REQUIRED);
         Prefs.of(RuntimeEnvironment.getApplication()).edit().clear().putBoolean("introduced", true).commit();
+        JabraLink.pauseMs = 5;
         buds = new FakeElite10();
         link = new JabraLink(buds);
         JabraLink.replace(link);
@@ -84,7 +85,7 @@ public class ScreensTest {
             settle(() -> link.state().phase == JabraState.Phase.FAILED);
             picture(c.get(), "light-8-trouble");
             java.util.ArrayList<View> found = new java.util.ArrayList<>();
-            c.get().getWindow().getDecorView().findViewsWithText(found, "把 Jabra Sound+ 關掉", View.FIND_VIEWS_WITH_TEXT);
+            c.get().getWindow().getDecorView().findViewsWithText(found, "強制停止", View.FIND_VIEWS_WITH_TEXT);
             assertEquals(1, found.size());
         }
     }

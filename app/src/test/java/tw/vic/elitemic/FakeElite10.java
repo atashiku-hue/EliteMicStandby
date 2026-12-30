@@ -26,10 +26,25 @@ final class FakeElite10 implements JabraLink.Source {
             buttons.put(JabraState.button(2,side,0),11); buttons.put(JabraState.button(2,side,1),9);
         }
     }
-    @Override public JabraLink.Pipe open(JabraState state) throws IOException {
-        if (unreachable != null) throw unreachable;
+    int deadWays, busyTimes, opened; // Lines that open without answering; refusals before one opens.
+    @Override public List<JabraLink.Way> ways(JabraState state, JabraLink.Trace trace) throws IOException {
+        if (unreachable instanceof JabraLink.Problem) throw unreachable;
         state.name = "Jabra Elite 10";
-        return line = new Line(); // Every connection is a new socket, as on a phone.
+        return List.of(way("第一條"), way("第二條"));
+    }
+    private JabraLink.Way way(String name) {
+        return new JabraLink.Way() {
+            @Override public String name() { return name; }
+            @Override public JabraLink.Pipe open() throws IOException {
+                opened++;
+                if (unreachable != null) throw unreachable;
+                if (busyTimes > 0) { busyTimes--; throw new IOException("read failed, socket might closed or timeout, read ret: -1"); }
+                line = new Line(); // Every connection is a new socket, as on a phone.
+                line.dead = deadWays > 0;
+                if (line.dead) deadWays--;
+                return line;
+            }
+        };
     }
     boolean isClosed() { return line.closed; }
     void close() { line.close(); }
@@ -37,7 +52,7 @@ final class FakeElite10 implements JabraLink.Source {
     private final class Line implements JabraLink.Pipe {
         final BlockingQueue<Integer> toPhone = new LinkedBlockingQueue<>();
         final Gnp.Parser parser = new Gnp.Parser();
-        volatile boolean closed;
+        volatile boolean closed, dead;
         @Override public InputStream in() {
             return new InputStream() {
                 @Override public int read() throws IOException {
@@ -60,6 +75,7 @@ final class FakeElite10 implements JabraLink.Source {
             return new OutputStream() {
                 @Override public void write(int b) { write(new byte[]{(byte) b},0,1); }
                 @Override public void write(byte[] b, int off, int len) {
+                    if (dead) return;
                     for (Gnp request : phoneFrames(parser,Arrays.copyOfRange(b,off,off+len))) answer(request);
                 }
             };

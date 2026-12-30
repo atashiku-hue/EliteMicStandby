@@ -16,7 +16,7 @@ final class JabraState implements Cloneable {
     int product;
     String firmware;
     Integer left, right, both, box;
-    boolean charging;
+    boolean charging, busy;
     int mode, pendingMode, modes;
     int hearThroughMax;
     Integer hearThrough;
