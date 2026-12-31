@@ -13,7 +13,7 @@ import java.io.FileNotFoundException;
 
 /** Hands the comparison clips to the app the person picks in the share sheet, read only, and nothing else. */
 public final class ClipProvider extends ContentProvider {
-    static final String[] NAMES = {"1-Jabra-now.wav", "2-Jabra-before.wav", "3-phone.wav"};
+    static final String[] NAMES = {"1-Jabra.wav", "2-phone.wav"};
     static File folder(Context context) { return new File(context.getCacheDir(), "soundcheck"); }
     static Uri uri(String name) { return Uri.parse("content://tw.vic.elitemic.clips/" + name); }
     private File file(Uri uri) throws FileNotFoundException {

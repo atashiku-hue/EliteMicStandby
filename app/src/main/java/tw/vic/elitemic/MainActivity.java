@@ -481,7 +481,7 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
             Toast.makeText(this, "複製好了，貼給 Claude", Toast.LENGTH_SHORT).show();
         });
         column.addView(copyTrace, ui.below(10));
-        Button compare = ui.button("收音比較：念三次，看哪裡變差", false);
+        Button compare = ui.button("收音比較：Jabra 和手機各念一次", false);
         compare.setOnClickListener(v -> startActivity(new Intent(this, SoundCheckActivity.class)));
         column.addView(compare, ui.below(10));
         column.addView(ui.text("字只留在這支手機，按清空就沒了。這一頁開著，螢幕不會自己關。", 13, ui.quiet), ui.below(10));

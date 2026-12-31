@@ -3,9 +3,7 @@ package tw.vic.elitemic;
 import android.Manifest;
 import android.app.Activity;
 import android.bluetooth.BluetoothDevice;
-import android.bluetooth.BluetoothHeadset;
 import android.bluetooth.BluetoothManager;
-import android.bluetooth.BluetoothProfile;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
@@ -23,10 +21,10 @@ import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** The same sentence three times: the headset opened the way 0.7.6 does, the way 0.7.5 did, and the phone. */
+/** The same sentence through the headset and through the phone, and which Bluetooth channel the headset uses. */
 public class SoundCheckActivity extends Activity {
     static final String SENTENCE = "今天是十二月三十一日，我測試四十四隻石獅子，七點七分寄出十四封信。";
-    static final String[] WAYS = {"Jabra（現在的方式）", "Jabra（以前的方式）", "手機麥克風"};
+    static final String[] WAYS = {"Jabra", "手機麥克風"};
     static final int SECONDS = 10;
     /** The standby service lets go of the headset while this is set. */
     static volatile long busyUntil;
@@ -35,11 +33,10 @@ public class SoundCheckActivity extends Activity {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
     private volatile boolean stopped;
-    private volatile BluetoothHeadset profile;
     private AudioManager audio;
     private Ui ui;
-    private TextView step, sentence;
-    private Button start, send, copy;
+    private TextView step, sentence, channel, how;
+    private Button start, send, copy, settings;
     private LinearLayout results;
     private String report = "";
     private MediaPlayer player;
@@ -54,8 +51,19 @@ public class SoundCheckActivity extends Activity {
         LinearLayout box = ui.column();
         box.setPadding(ui.dp(20), ui.dp(20), ui.dp(20), ui.dp(28));
         box.addView(ui.strong("收音比較", 24));
-        step = ui.text("同一句話念三次，大約 1 分鐘。每次聽到「嗶」再念，念完等它自己換下一次。手機拿在平常的位置，不要移動。", 16, ui.text);
+        step = ui.text("同一句話念兩次，大約 40 秒。先用 Jabra，再用手機。每次聽到「嗶」再念。手機拿在平常的位置，不要移動。", 16, ui.text);
         box.addView(step, ui.below(8));
+        LinearLayout road = ui.card(box);
+        channel = ui.strong("", 17);
+        road.addView(channel, Ui.fill());
+        how = ui.text("", 15, ui.quiet);
+        road.addView(how, ui.below(6));
+        settings = ui.button("打開手機的藍牙設定", false);
+        settings.setOnClickListener(v -> {
+            try { startActivity(new Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS)); }
+            catch (android.content.ActivityNotFoundException missing) { Toast.makeText(this, "打不開，請自己到設定的藍牙", Toast.LENGTH_SHORT).show(); }
+        });
+        road.addView(settings, ui.below(10));
         LinearLayout card = ui.card(box);
         sentence = ui.strong(SENTENCE, 22);
         card.addView(sentence, Ui.fill());
@@ -68,7 +76,7 @@ public class SoundCheckActivity extends Activity {
         box.addView(start, ui.below(12));
         results = ui.column();
         box.addView(results, ui.below(4));
-        send = ui.button("把三段錄音和數字傳給 Claude", true);
+        send = ui.button("把兩段錄音和數字傳給 Claude", true);
         send.setOnClickListener(v -> share());
         copy = ui.button("只複製數字", false);
         copy.setOnClickListener(v -> {
@@ -84,13 +92,31 @@ public class SoundCheckActivity extends Activity {
         scroll.setFillViewport(true);
         scroll.addView(box);
         setContentView(scroll);
-        BluetoothManager bluetooth = getSystemService(BluetoothManager.class);
-        if (bluetooth != null && bluetooth.getAdapter() != null) bluetooth.getAdapter().getProfileProxy(this, new BluetoothProfile.ServiceListener() {
-            @Override public void onServiceConnected(int id, BluetoothProfile proxy) {
-                if (stopped) bluetooth.getAdapter().closeProfileProxy(id, proxy); else profile = (BluetoothHeadset) proxy;
-            }
-            @Override public void onServiceDisconnected(int id) { profile = null; }
-        }, BluetoothProfile.HEADSET);
+    }
+    @Override protected void onResume() {
+        super.onResume();
+        showChannel();
+        audio.registerAudioDeviceCallback(ports, main);
+    }
+    @Override protected void onPause() {
+        audio.unregisterAudioDeviceCallback(ports);
+        super.onPause();
+    }
+    private final AudioDeviceCallback ports = new AudioDeviceCallback() {
+        @Override public void onAudioDevicesAdded(AudioDeviceInfo[] added) { showChannel(); }
+        @Override public void onAudioDevicesRemoved(AudioDeviceInfo[] removed) { showChannel(); }
+    };
+    private void showChannel() {
+        AudioDeviceInfo headset = headsetOut();
+        boolean modern = headset != null && headset.getType() == AudioDeviceInfo.TYPE_BLE_HEADSET;
+        channel.setText(headset == null ? "手機沒看到 Jabra" : "Jabra 現在走" + road(headset));
+        how.setText(headset == null ? "戴好、連上手機，這裡會自己更新。"
+            : modern ? "可以按開始了。想換回來，到藍牙設定把 Jabra 的「LE Audio」關掉。"
+            : "想試另一條路：按下面的按鈕，點 Jabra 右邊的齒輪，把「LE Audio」打開，再回來比一次。");
+        settings.setVisibility(headset == null ? android.view.View.GONE : android.view.View.VISIBLE);
+    }
+    private static String road(AudioDeviceInfo headset) {
+        return headset.getType() == AudioDeviceInfo.TYPE_BLE_HEADSET ? " LE Audio" : "傳統藍牙";
     }
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] grants) {
         super.onRequestPermissionsResult(code, permissions, grants);
@@ -124,9 +150,12 @@ public class SoundCheckActivity extends Activity {
             .append("｜App ").append(BuildConfig.VERSION_NAME).append("｜").append(Build.MODEL).append(" Android ").append(Build.VERSION.RELEASE);
         File folder = ClipProvider.folder(this);
         folder.mkdirs();
-        for (String old : ClipProvider.NAMES) new File(folder, old).delete();
+        File[] before = folder.listFiles();
+        if (before != null) for (File old : before) old.delete();
+        AudioDeviceInfo used = headsetOut();
+        all.append("\nJabra 走").append(used == null ? "：沒看到" : road(used)).append("｜").append(VoiceList.describe(headsets()));
         SystemClock.sleep(1200); // The standby service lets go first.
-        for (int way = 0; way < 3 && !stopped; way++) {
+        for (int way = 0; way < 2 && !stopped; way++) {
             String line;
             try { line = once(way, folder); }
             catch (Exception problem) { line = "沒錄成：" + (problem.getMessage() == null ? problem.getClass().getSimpleName() : problem.getMessage()); }
@@ -134,7 +163,7 @@ public class SoundCheckActivity extends Activity {
             all.append('\n').append(shown);
             int index = way;
             main.post(() -> { if (!stopped) addResult(index, shown); });
-            if (way < 2) SystemClock.sleep(1800);
+            if (way == 0) SystemClock.sleep(1800);
         }
         report = all.toString();
         busyUntil = 0;
@@ -148,42 +177,44 @@ public class SoundCheckActivity extends Activity {
         });
     }
     private AudioDeviceInfo headsetOut() {
-        for (AudioDeviceInfo port : audio.getAvailableCommunicationDevices()) if (port.getType() == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) return port;
-        return null;
+        AudioDeviceInfo classic = null;
+        for (AudioDeviceInfo port : audio.getAvailableCommunicationDevices()) {
+            if (port.getType() == AudioDeviceInfo.TYPE_BLE_HEADSET) return port;
+            if (port.getType() == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) classic = port;
+        }
+        return classic;
     }
     private AudioDeviceInfo phoneMic() {
         for (AudioDeviceInfo port : audio.getDevices(AudioManager.GET_DEVICES_INPUTS)) if (port.getType() == AudioDeviceInfo.TYPE_BUILTIN_MIC) return port;
         return null;
     }
-    @android.annotation.SuppressLint("MissingPermission") // Android 16 asks for BLUETOOTH_CONNECT only. Checked before the call.
-    private BluetoothDevice openAsAssistant() {
-        BluetoothHeadset headset = profile;
-        if (Build.VERSION.SDK_INT < 36 || headset == null) throw new IllegalStateException("這支手機不能用以前的方式");
-        for (BluetoothDevice device : headset.getConnectedDevices()) {
-            if (!headset.startVoiceRecognition(device)) continue;
-            for (int i = 0; i < 50 && !stopped; i++) { if (headset.isAudioConnected(device)) return device; SystemClock.sleep(100); }
-            headset.stopVoiceRecognition(device);
+    @android.annotation.SuppressLint("MissingPermission") // Checked in the first line.
+    private List<VoiceList.Headset> headsets() {
+        List<VoiceList.Headset> found = new ArrayList<>();
+        BluetoothManager bluetooth = getSystemService(BluetoothManager.class);
+        if (!Prefs.permitted(this) || bluetooth == null || bluetooth.getAdapter() == null) return found;
+        for (BluetoothDevice device : bluetooth.getAdapter().getBondedDevices()) {
+            String name = String.valueOf(device.getName());
+            if (name.toLowerCase(Locale.ROOT).contains("elite 10")) found.add(new VoiceList.Headset(device.getAddress(), name));
         }
-        throw new IllegalStateException("耳機沒有接通");
+        return found;
     }
-    @android.annotation.SuppressLint("MissingPermission")
     private String once(int way, File folder) throws Exception {
         tell("第 " + (way + 1) + " 次，" + WAYS[way] + "。等「嗶」…");
-        BluetoothDevice assistant = null;
         AudioRecord record = null;
         long asked = SystemClock.elapsedRealtime();
         try {
-            if (way == 1) assistant = openAsAssistant();
-            if (way < 2) {
+            int wanted = AudioDeviceInfo.TYPE_BUILTIN_MIC;
+            if (way == 0) {
                 AudioDeviceInfo out = headsetOut();
+                if (out != null) wanted = out.getType();
                 if (out == null || !audio.setCommunicationDevice(out)) throw new IllegalStateException("手機沒看到 Jabra");
             }
             record = new AudioRecord.Builder().setAudioSource(MediaRecorder.AudioSource.MIC)
                 .setAudioFormat(new AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(SoundCheck.RATE)
                     .setChannelMask(AudioFormat.CHANNEL_IN_MONO).build()).setBufferSizeInBytes(SoundCheck.RATE).build();
-            if (way == 2 && phoneMic() != null) record.setPreferredDevice(phoneMic());
+            if (way == 1 && phoneMic() != null) record.setPreferredDevice(phoneMic());
             record.startRecording();
-            int wanted = way < 2 ? AudioDeviceInfo.TYPE_BLUETOOTH_SCO : AudioDeviceInfo.TYPE_BUILTIN_MIC;
             short[] part = new short[320];
             long opened = -1, limit = SystemClock.elapsedRealtime() + 6000;
             while (opened < 0 && !stopped && SystemClock.elapsedRealtime() < limit) {
@@ -197,7 +228,7 @@ public class SoundCheckActivity extends Activity {
             String format = "";
             AudioRecordingConfiguration config = record.getActiveRecordingConfiguration();
             if (config != null) format = "系統給 " + config.getFormat().getSampleRate() + " Hz；";
-            beep(way < 2);
+            beep(way == 0);
             tell("第 " + (way + 1) + " 次，" + WAYS[way] + "。現在念：");
             short[] pcm = new short[SoundCheck.RATE * SECONDS];
             int length = 0;
@@ -216,9 +247,7 @@ public class SoundCheckActivity extends Activity {
             return format + new SoundCheck(pcm, length) + String.format(Locale.ROOT, "；%.2f 秒打開", opened / 1000.0) + moved;
         } finally {
             if (record != null) { try { record.stop(); } catch (IllegalStateException unavailable) { } record.release(); }
-            if (way < 2) audio.clearCommunicationDevice();
-            BluetoothHeadset headset = profile;
-            if (assistant != null && headset != null) headset.stopVoiceRecognition(assistant);
+            if (way == 0) audio.clearCommunicationDevice();
         }
     }
     private void beep(boolean headset) {
@@ -268,9 +297,6 @@ public class SoundCheckActivity extends Activity {
         stopped = true;
         if (busyUntil != 0) { busyUntil = 0; wakeStandby(); }
         worker.shutdown();
-        BluetoothManager bluetooth = getSystemService(BluetoothManager.class);
-        if (profile != null && bluetooth != null && bluetooth.getAdapter() != null) bluetooth.getAdapter().closeProfileProxy(BluetoothProfile.HEADSET, profile);
-        profile = null;
         super.onDestroy();
     }
 }

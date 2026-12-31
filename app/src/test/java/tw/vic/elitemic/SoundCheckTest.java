@@ -59,6 +59,38 @@ public class SoundCheckTest {
         assertEquals(6, wav[40]);
         assertEquals(-2, (short) ((wav[46] & 255) | wav[47] << 8));
     }
+    @Test public void theShippedListIsReadBySectionAndKind() {
+        String text = "[INTEROP_DISABLE_ROLE_SWITCH]\n50:c2:75 = Address_Based\n\n[INTEROP_DISABLE_CODEC_NEGOTIATION]\n00:08:8a = Address_Based\n"
+            + "JABRA EASYGO = Name_Based\n# 50:c2:75 = Address_Based\n10:00:00:00:00:00-10:00:00:0f:ff:ff = Address_Range_Based\n[NEXT]\n";
+        java.util.List<VoiceList.Headset> elite = java.util.List.of(new VoiceList.Headset("50:C2:75:AA:BB:CC", "Jabra Elite 10"));
+        assertFalse(VoiceList.listed(text, elite));
+        assertTrue(VoiceList.listed(text.replace("# 50", "50"), elite));
+        assertTrue(VoiceList.listed(text.replace("EASYGO", "ELITE"), elite));
+        assertTrue(VoiceList.listed(text, java.util.List.of(new VoiceList.Headset("10:00:00:0A:00:00", "x"))));
+        assertFalse(VoiceList.listed(text, java.util.List.of(new VoiceList.Headset("", ""))));
+        assertTrue(VoiceList.describe(java.util.List.of()).contains("不知道"));
+        assertTrue(VoiceList.describe(elite).startsWith("手機內建名單："));
+    }
+    private static void available(int... types) {
+        java.util.List<android.media.AudioDeviceInfo> ports = new ArrayList<>();
+        for (int type : types) ports.add(org.robolectric.shadows.AudioDeviceInfoBuilder.newBuilder().setType(type).build());
+        org.robolectric.Shadows.shadowOf(RuntimeEnvironment.getApplication().getSystemService(android.media.AudioManager.class)).setAvailableCommunicationDevices(ports);
+    }
+    private static boolean shows(android.app.Activity page, String words) {
+        ArrayList<View> found = new ArrayList<>();
+        page.getWindow().getDecorView().findViewsWithText(found, words, View.FIND_VIEWS_WITH_TEXT);
+        return !found.isEmpty();
+    }
+    @Test public void thePageTellsWhichChannelTheHeadsetUses() {
+        available(android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE, android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO);
+        try (var ctl = Robolectric.buildActivity(SoundCheckActivity.class).setup()) {
+            assertTrue(shows(ctl.get(), "Jabra 現在走傳統藍牙"));
+            ctl.pause();
+            available(android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO, android.media.AudioDeviceInfo.TYPE_BLE_HEADSET);
+            ctl.resume();
+            assertTrue(shows(ctl.get(), "Jabra 現在走 LE Audio"));
+        }
+    }
     @Test public void withoutHeadsetNothingStarts() {
         var app = RuntimeEnvironment.getApplication();
         org.robolectric.Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.RECORD_AUDIO);
@@ -68,11 +100,11 @@ public class SoundCheckTest {
             for (View view : found) if (view instanceof android.widget.Button) view.performClick();
             assertFalse(SoundCheckActivity.busy());
             found.clear();
-            ctl.get().getWindow().getDecorView().findViewsWithText(found, "手機沒看到 Jabra", View.FIND_VIEWS_WITH_TEXT);
+            ctl.get().getWindow().getDecorView().findViewsWithText(found, "手機沒看到 Jabra。戴好、連上再按開始。", View.FIND_VIEWS_WITH_TEXT);
             assertEquals(1, found.size());
         }
     }
-    @Test public void onlyTheThreeClipsCanBeLent() throws Exception {
+    @Test public void onlyTheTwoClipsCanBeLent() throws Exception {
         var app = RuntimeEnvironment.getApplication();
         File folder = ClipProvider.folder(app);
         folder.mkdirs();

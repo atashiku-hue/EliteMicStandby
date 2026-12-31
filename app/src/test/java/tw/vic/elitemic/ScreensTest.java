@@ -81,19 +81,19 @@ public class ScreensTest {
             picture(a, theme + "-9-talk-ready");
         }
     }
-    @Test @Config(qualifiers = "w411dp-h1500dp-night-xhdpi") public void comparisonPageShowsThreeResults() throws Exception {
+    @Test @Config(qualifiers = "w411dp-h1500dp-night-xhdpi") public void comparisonPageShowsBothResults() throws Exception {
         File folder = ClipProvider.folder(RuntimeEnvironment.getApplication());
         folder.mkdirs();
         for (String name : ClipProvider.NAMES) try (FileOutputStream out = new FileOutputStream(new File(folder, name))) { out.write(1); }
         try (ActivityController<SoundCheckActivity> c = Robolectric.buildActivity(SoundCheckActivity.class).setup()) {
             picture(c.get(), "compare-1");
-            for (int way = 0; way < 3; way++) org.robolectric.util.ReflectionHelpers.callInstanceMethod(c.get(), "addResult",
+            for (int way = 0; way < 2; way++) org.robolectric.util.ReflectionHelpers.callInstanceMethod(c.get(), "addResult",
                 org.robolectric.util.ReflectionHelpers.ClassParameter.from(int.class, way),
                 org.robolectric.util.ReflectionHelpers.ClassParameter.from(String.class, SoundCheckActivity.WAYS[way]
                     + "：系統給 16000 Hz；講話 -24 dB，底噪 -61 dB；高音到 7.0 kHz（-18 dB）；斷音 3 次共 45 毫秒；突然變小 2 次；爆音 0；講了 6.8 秒；0.12 秒打開"));
             org.robolectric.util.ReflectionHelpers.callInstanceMethod(c.get(), "finished", org.robolectric.util.ReflectionHelpers.ClassParameter.from(boolean.class, true));
             picture(c.get(), "compare-2");
-            assertNotNull(find(c.get().getWindow().getDecorView(), android.widget.Button.class, "把三段錄音和數字傳給 Claude"));
+            assertNotNull(find(c.get().getWindow().getDecorView(), android.widget.Button.class, "把兩段錄音和數字傳給 Claude"));
         }
     }
     private static <T extends View> T find(View root, Class<T> kind, String text) {

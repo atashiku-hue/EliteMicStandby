@@ -367,4 +367,22 @@ public class RidingModeTest {
         wait(25000);
         assertFalse(voice());
     }
+    @Test public void anLeAudioHeadsetIsOpenedForDictationToo() {
+        shadowOf(profile).removeDevice(jabra); // LE Audio takes the place of the hands-free profile.
+        service.answers = false;
+        shadowOf(audio).removeInputDevice(port(AudioDeviceInfo.TYPE_BLUETOOTH_SCO,37),true);
+        shadowOf(audio).setAvailableCommunicationDevices(List.of(port(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE,3),port(AudioDeviceInfo.TYPE_BLE_HEADSET,61)));
+        shadowOf(audio).addInputDevice(port(AudioDeviceInfo.TYPE_BLE_HEADSET,62),true);
+        record(phoneMic());
+        wait(1200);
+        assertEquals(61, audio.getCommunicationDevice().getId());
+        assertFalse(profile.isAudioConnected(jabra));
+        record(port(AudioDeviceInfo.TYPE_BLE_HEADSET,62));
+        wait(2000);
+        assertEquals(StandbyService.HEADSET, Prefs.of(app).getString(StandbyService.STAGE,""));
+        record(null);
+        wait(14000);
+        AudioDeviceInfo left = audio.getCommunicationDevice();
+        assertTrue(left == null || left.getId() != 61);
+    }
 }
