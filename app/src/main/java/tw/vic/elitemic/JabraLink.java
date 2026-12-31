@@ -468,6 +468,8 @@ final class JabraLink {
             BluetoothManager manager = context.getSystemService(BluetoothManager.class);
             BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
             if (adapter == null || !adapter.isEnabled()) throw new Problem("手機藍牙沒有開");
+            // Settings travel over classic Bluetooth. Asking for it while the earbuds use LE Audio pulls them off that link.
+            if (modern(context)) throw new Problem(MODERN);
             BluetoothDevice device = connected(adapter, trace);
             String name = device.getName();
             state.name = name == null ? "" : name;
@@ -476,10 +478,10 @@ final class JabraLink {
             if (services != null) for (android.os.ParcelUuid service : services) known.append(service.getUuid().toString(), 4, 8).append(' ');
             trace.add("耳機「" + state.name + "」，服務 " + (known.length() == 0 ? "沒列出" : known.toString().trim()));
             return List.of(
-                way("標準序列埠", () -> device.createInsecureRfcommSocketToServiceRecord(SERIAL_PORT)),
-                way("29 號線", () -> numbered(device, 29)),
-                way("標準序列埠（加密）", () -> device.createRfcommSocketToServiceRecord(SERIAL_PORT)),
-                way("3 號線", () -> numbered(device, 3)));
+                way(context, "標準序列埠", () -> device.createInsecureRfcommSocketToServiceRecord(SERIAL_PORT)),
+                way(context, "29 號線", () -> numbered(device, 29)),
+                way(context, "標準序列埠（加密）", () -> device.createRfcommSocketToServiceRecord(SERIAL_PORT)),
+                way(context, "3 號線", () -> numbered(device, 3)));
         }
         private BluetoothDevice connected(BluetoothAdapter adapter, Trace trace) throws IOException {
             // A phone may use the earbuds for music or LE Audio without listing them as a call headset.
@@ -522,11 +524,20 @@ final class JabraLink {
         private static BluetoothSocket numbered(BluetoothDevice device, int channel) throws Exception {
             return (BluetoothSocket) device.getClass().getMethod("createInsecureRfcommSocket", int.class).invoke(device, channel);
         }
-        private static Way way(String name, Factory factory) {
+        private static Way way(Context context, String name, Factory factory) {
             return new Way() {
                 @Override public String name() { return name; }
-                @Override public Pipe open() throws IOException { return line(factory); }
+                @Override public Pipe open() throws IOException {
+                    if (modern(context)) throw new IOException(MODERN); // Switched over between two tries.
+                    return line(factory);
+                }
             };
+        }
+        static final String MODERN = "耳機現在走 LE Audio，設定頁先不連，免得耳機一直斷線";
+        static boolean modern(Context context) {
+            for (android.media.AudioDeviceInfo port : context.getSystemService(android.media.AudioManager.class).getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS))
+                if (port.getType() == android.media.AudioDeviceInfo.TYPE_BLE_HEADSET) return true;
+            return false;
         }
         private static Pipe line(Factory factory) throws IOException {
             BluetoothSocket socket;

@@ -216,4 +216,18 @@ public class JabraLinkTest {
         assertTrue(buds.isClosed());
         assertEquals(JabraState.Phase.OFF,s().phase);
     }
+    @Test public void settingsAreLeftAloneWhileTheEarbudsUseLeAudio() throws Exception {
+        var app = org.robolectric.RuntimeEnvironment.getApplication();
+        org.robolectric.Shadows.shadowOf(app).grantPermissions(Prefs.REQUIRED);
+        var audio = app.getSystemService(android.media.AudioManager.class);
+        org.robolectric.Shadows.shadowOf(app.getSystemService(android.bluetooth.BluetoothManager.class).getAdapter()).setEnabled(true);
+        assertFalse(JabraLink.BluetoothSource.modern(app));
+        org.robolectric.Shadows.shadowOf(audio).setOutputDevices(java.util.List.of(
+            org.robolectric.shadows.AudioDeviceInfoBuilder.newBuilder().setType(android.media.AudioDeviceInfo.TYPE_BLE_HEADSET).build()));
+        assertTrue(JabraLink.BluetoothSource.modern(app));
+        JabraLink real = new JabraLink(new JabraLink.BluetoothSource(app));
+        real.attach(() -> { });
+        until("explained", () -> real.state().phase == JabraState.Phase.FAILED);
+        assertEquals(JabraLink.BluetoothSource.MODERN, real.state().problem);
+    }
 }
