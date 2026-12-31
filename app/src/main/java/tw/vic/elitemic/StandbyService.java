@@ -477,7 +477,7 @@ public class StandbyService extends Service {
     private final AudioManager.OnCommunicationDeviceChangedListener routes=d->queue();
     private final AudioManager.AudioRecordingCallback recordings=new AudioManager.AudioRecordingCallback(){
         @Override public void onRecordingConfigChanged(List<AudioRecordingConfiguration> configs){
-            if(listening) {
+            if(listening && !SoundCheckActivity.busy()) {
                 trace.recordingChanged(configs);
                 if (!Prefs.keepVoiceReady(StandbyService.this)) queue();
             }
@@ -596,6 +596,15 @@ public class StandbyService extends Service {
         if(!listening) return;
         if(!Prefs.permitted(this)){stopWithError(new SecurityException("permission revoked"));return;}
         try{
+            if (SoundCheckActivity.busy()) {
+                if (preparedDevice >= 0 || pauseRequestDeadline != 0) { pauseRequestDeadline = 0; cancelPreparation("收音比較中"); }
+                release();
+                voice.reset();
+                policy.reset();
+                report("收音比較中，先讓出耳機");
+                later(3000);
+                return;
+            }
             trace.sample();
             boolean call=callBusy();
             checkReconnect(call);
