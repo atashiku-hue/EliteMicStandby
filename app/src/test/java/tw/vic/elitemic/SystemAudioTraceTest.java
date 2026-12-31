@@ -96,7 +96,7 @@ public class SystemAudioTraceTest {
         var config=shadowOf(audio).createActiveRecordingConfiguration(37,MediaRecorder.AudioSource.MIC,"unknown");
         trace.recordingChanged(List.of(config));
         trace.recordingChanged(List.of());
-        for (int i=0;i<20;i++) {
+        for (int i=0;i<SystemAudioTrace.LIMIT+8;i++) {
             audio.setMicrophoneMute(i%2==0);
             trace.sample();
         }

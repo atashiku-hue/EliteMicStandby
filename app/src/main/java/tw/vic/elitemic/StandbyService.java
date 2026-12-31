@@ -47,7 +47,8 @@ public class StandbyService extends Service {
 
     private final Runnable expirePreparation = () -> {
         // Only restart music that the rider paused in order to dictate, and only after a phrase was spoken.
-        resumePending = betweenPhrases && resumeMusic && dictated;
+        // Elsewhere a stopped video may have been closed for good. Giving the sound back is enough there.
+        resumePending = betweenPhrases && resumeMusic && dictated && MainActivity.talking;
         cancelPreparation(betweenPhrases ? "句間等待結束" : preparationConfirmed ? "就緒後等待首句逾時" : "等待藍牙就緒逾時");
         queue();
     };
@@ -121,7 +122,7 @@ public class StandbyService extends Service {
             return;
         }
         if (!mediaWasPlaying) return;
-        if (Prefs.riding(this) && preparedDevice < 0 && visibleRecording()) stoppedByDictation = true;
+        if (preparedDevice < 0 && visibleRecording()) stoppedByDictation = true;
         if (!Prefs.riding(this) || call || pauseRequestDeadline != 0 || preparedDevice >= 0
                 || hasExternalMicrophone() || visibleRecording() || interruptedByAnotherSound()) {
             mediaWasPlaying = false;
@@ -391,7 +392,19 @@ public class StandbyService extends Service {
     private static final long RECORDING_TAIL_MS = 1500;
     boolean visibleRecording() { return !audio.getActiveRecordingConfigurations().isEmpty(); }
 
+    // The bubble was tapped while a video plays. The video stops a moment later, so look again until it has.
+    private static final long MEDIA_STOP_MS = 3000;
+    private long directSince = -1;
+    private void awaitMediaStop() {
+        if (preparedDevice >= 0 || !visibleRecording()) { directSince = -1; return; }
+        long now = SystemClock.elapsedRealtime();
+        if (directSince < 0) directSince = now;
+        if (!playingMedia() || now - directSince > MEDIA_STOP_MS) return;
+        main.removeCallbacks(pauseCheck);
+        main.postDelayed(pauseCheck, 200);
+    }
     private boolean nativeIdle() {
+        awaitMediaStop();
         if (preparedDevice < 0 && !Prefs.keepVoiceReady(this) && visibleRecording() && !playingMedia()) {
             AudioDeviceInfo port = target(audio.getCommunicationDevice());
             if (port != null) {
@@ -410,7 +423,7 @@ public class StandbyService extends Service {
                     dictated = true;
                     sourceChecked = false;
                     // Without this the music comes back and the next phrase starts on the phone again.
-                    if (Prefs.riding(this)) holdMusic();
+                    if (Prefs.riding(this) || resumeMusic) holdMusic();
                     main.postDelayed(expirePreparation, BETWEEN_PHRASES_MS);
                 }
             }

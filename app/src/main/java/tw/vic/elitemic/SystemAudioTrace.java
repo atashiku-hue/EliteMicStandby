@@ -16,7 +16,7 @@ import java.util.Set;
 import java.util.TreeSet;
 
 final class SystemAudioTrace {
-    static final int LIMIT = 12;
+    static final int LIMIT = 24;
     private static final String HISTORY = "systemAudioHistory", LAST_RECORDING = "lastVisibleRecording";
     private final AudioManager audio;
     private final BluetoothAdapter bluetooth;
@@ -114,13 +114,14 @@ final class SystemAudioTrace {
                 ports.add(type(device));
             available = ports.isEmpty() ? "未列出" : String.join("、", ports);
         } catch (RuntimeException unavailable) { available = "未知"; }
-        String route = "未知", mode = "未知", mute = "未知";
+        String route = "未知", mode = "未知", mute = "未知", music = "未知";
+        try { music = audio.isMusicActive() ? "放著" : "沒放"; } catch (RuntimeException ignored) { }
         try { route = type(audio.getCommunicationDevice()); } catch (RuntimeException ignored) { }
         try { mode = modeName(audio.getMode()); } catch (RuntimeException ignored) { }
         try { mute = audio.isMicrophoneMute() ? "開" : "關"; } catch (RuntimeException ignored) { }
         String state = "HFP " + profileState(BluetoothProfile.HEADSET) + "｜A2DP " + profileState(BluetoothProfile.A2DP)
                 + "｜模式 " + mode + "｜通訊 " + route + "｜系統麥克風靜音 " + mute
-                + "｜列出的輸入 " + available + "｜錄音 " + recording;
+                + "｜影片音樂 " + music + "｜列出的輸入 " + available + "｜錄音 " + recording;
         if (state.equals(previous)) return;
         previous = state;
         String entry = DateFormat.format("MM-dd HH:mm:ss", System.currentTimeMillis()) + "　" + state;

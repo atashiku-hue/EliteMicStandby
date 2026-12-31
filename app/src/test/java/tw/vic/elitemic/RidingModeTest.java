@@ -47,6 +47,7 @@ public class RidingModeTest {
         shadowOf(adapter).setProfileProxy(BluetoothProfile.HEADSET,profile);
         SystemAudioTraceTest.Recording.input = null;
         SystemAudioTraceTest.Recording.silenced = false;
+        MainActivity.talking = true;
         ctl = Robolectric.buildService(Riding.class).create();
         service = ctl.get();
         audio = service.getSystemService(AudioManager.class);
@@ -121,6 +122,35 @@ public class RidingModeTest {
         wait(2000);
         record(headsetMic()); wait(3000); record(null);
         assertFalse(sentences(),sentences().split("\n")[0].contains(SentenceLog.EARLY));
+    }
+    /** Reported by Vincent on 12/31: he left YouTube, dictated in LINE, and the video started again by itself. */
+    @Test public void outsideTheTalkPageNothingIsStartedAgain() {
+        MainActivity.talking = false;
+        music(true); wait(5000); music(false); wait(1000);
+        assertTrue(voice());
+        record(headsetMic()); wait(4000); record(null);
+        wait(20000);
+        assertFalse(voice());
+        assertEquals(0,playKeys());
+    }
+    @Test public void aTapWhileAVideoPlaysMakesTheNextPhraseReady() {
+        MainActivity.talking = false;
+        Prefs.of(app).edit().putBoolean(Prefs.RIDING,false).commit();
+        music(true); wait(8000);
+        record(phoneMic()); wait(500); // The player notices the dictation a moment later, without telling us.
+        shadowOf(audio).setIsMusicActive(false);
+        wait(1500);
+        assertTrue("The headset opens during the first phrase",voice());
+        wait(3000); record(null);
+        assertNotNull("The video may not cut in between two phrases",shadowOf(audio).getLastAudioFocusRequest());
+        wait(5000);
+        assertTrue(voice());
+        record(headsetMic()); wait(3000); record(null);
+        assertTrue(sentences(),sentences().split("\n")[0].contains("耳機　3 秒"));
+        wait(14000);
+        assertFalse(voice());
+        assertNotNull(shadowOf(audio).getLastAbandonedAudioFocusRequest());
+        assertEquals("The player decides by itself",0,playKeys());
     }
     /** Reported by Vincent on 12/31: a video in a floating window sends the next phrase to the phone. */
     @Test public void aFloatingVideoIsPausedBeforeTheHeadsetIsOffered() {

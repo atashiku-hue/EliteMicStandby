@@ -23,6 +23,9 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
     private SharedPreferences prefs;
     private JabraLink link;
     private int page = BUDS;
+    /** True while the talk page is in front. Only then may the service start the music again by itself. */
+    static volatile boolean talking;
+    private boolean started;
     private final ScrollView[] pages = new ScrollView[6];
     private final LinearLayout[] tabs = new LinearLayout[3];
 
@@ -135,6 +138,7 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         if (target == TALK && page != TALK && page <= DICTATION) from = page;
         boolean left = page == TALK && target != TALK;
         page = target;
+        talking = started && target == TALK;
         for (int i = 0; i < pages.length; i++) pages[i].setVisibility(i == target ? View.VISIBLE : View.GONE);
         int tab = target == EQ ? BUDS : target == BUTTONS ? SETTINGS : target == TALK ? from : target;
         for (int i = 0; i < tabs.length; i++) {
@@ -368,7 +372,7 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         step(ride, "1", "出發前先打開講話頁。嗶嗶以後，Typeless 的球才會出現。");
         pauseStep = step(ride, "2", "");
         step(ride, "3", "聽到「嗶嗶」，再點 Typeless 懸浮球講話。");
-        step(ride, "4", "講完 12 秒沒有下一句，音樂自己接回去。");
+        step(ride, "4", "講完 12 秒沒有下一句，音樂自己接回去。離開講話頁就不會。");
         TextView care = ui.text("聽到一聲低音，是手機在收：停掉，再點一次。嗶嗶之後不要再按耳機，會變成靜音。點懸浮球要碰手機，停好車再點。收音那段時間通透可能會關掉，車聲會變小。", 14, ui.quiet);
         ride.addView(care, ui.below(12));
         Button talk = ui.button("打開講話頁", false);
@@ -857,6 +861,8 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
 
     @Override protected void onStart() {
         super.onStart();
+        started = true;
+        talking = page == TALK;
         prefs.registerOnSharedPreferenceChangeListener(this);
         link.attach(this);
         render();
@@ -864,6 +870,7 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
     }
     @Override protected void onResume() { super.onResume(); render(); }
     @Override protected void onStop() {
+        started = talking = false;
         words.removeCallbacks(keepWords);
         boxTimer.removeCallbacks(shutBox);
         saveWords();
