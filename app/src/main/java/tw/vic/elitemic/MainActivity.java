@@ -7,19 +7,23 @@ import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.os.*;
 import android.provider.Settings;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.TextWatcher;
 import android.view.*;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
 import java.util.*;
 
-/** Three pages: the earbuds themselves, dictation, and settings. */
+/** Three pages: the earbuds themselves, dictation, and settings. A page to talk into opens from the first two. */
 public class MainActivity extends Activity implements SharedPreferences.OnSharedPreferenceChangeListener, JabraLink.Listener {
-    private static final int BUDS = 0, DICTATION = 1, SETTINGS = 2, EQ = 3, BUTTONS = 4;
+    private static final int BUDS = 0, DICTATION = 1, SETTINGS = 2, EQ = 3, BUTTONS = 4, TALK = 5;
     private static final String SOUND_PLUS = "com.jabra.moments";
     private Ui ui;
     private SharedPreferences prefs;
     private JabraLink link;
     private int page = BUDS;
-    private final ScrollView[] pages = new ScrollView[5];
+    private final ScrollView[] pages = new ScrollView[6];
     private final LinearLayout[] tabs = new LinearLayout[3];
 
     // Earbuds page
@@ -40,6 +44,17 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
     private TextView stageTitle, status, pauseStep;
     private Button enable, disable, prepare;
     private Ui.Line riding, gesture, always;
+
+    // Talk page. Typeless shows its bubble only next to an open text field, so this page always has one.
+    private EditText words;
+    private TextView talkStage, talkNote;
+    private ImageView talkIcon;
+    private Button talkPrepare, clear;
+    private LinearLayout lastSentence;
+    private View tabBar;
+    private int from = BUDS;
+    private String cleared, talkedStage = "";
+    private final Runnable keepWords = this::saveWords;
 
     // Settings pages
     private Ui.Line buttonsLine, autoPause, voice, sleep, ring, firmware;
@@ -71,18 +86,21 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
                 case DICTATION: buildDictation(column); break;
                 case SETTINGS: buildSettings(column); break;
                 case EQ: buildEq(column); break;
-                default: buildButtons(column); break;
+                case BUTTONS: buildButtons(column); break;
+                default: buildTalk(column); break;
             }
         }
-        root.addView(buildTabs());
+        tabBar = buildTabs();
+        root.addView(tabBar);
         setContentView(root);
+        if (state != null) from = state.getInt("from", BUDS);
         open(state == null ? BUDS : state.getInt("page", BUDS));
         if (state == null && !prefs.contains("enabled") && !prefs.getBoolean("introduced", false)) {
             prefs.edit().putBoolean("introduced", true).apply();
             begin();
         }
     }
-    @Override protected void onSaveInstanceState(Bundle state) { super.onSaveInstanceState(state); state.putInt("page", page); }
+    @Override protected void onSaveInstanceState(Bundle state) { super.onSaveInstanceState(state); state.putInt("page", page); state.putInt("from", from); }
 
     // ---- Frame ----
     private View buildTabs() {
@@ -109,9 +127,11 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         return bar;
     }
     void open(int target) {
+        if (target == TALK && page != TALK && page <= DICTATION) from = page;
+        boolean left = page == TALK && target != TALK;
         page = target;
         for (int i = 0; i < pages.length; i++) pages[i].setVisibility(i == target ? View.VISIBLE : View.GONE);
-        int tab = target == EQ ? BUDS : target == BUTTONS ? SETTINGS : target;
+        int tab = target == EQ ? BUDS : target == BUTTONS ? SETTINGS : target == TALK ? from : target;
         for (int i = 0; i < tabs.length; i++) {
             int color = i == tab ? ui.mint : ui.quiet;
             tabs[i].setSelected(i == tab);
@@ -119,11 +139,33 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
             ((TextView) tabs[i].getChildAt(1)).setTextColor(color);
         }
         pages[target].scrollTo(0, 0);
+        show(tabBar, target != TALK); // The keyboard needs the room.
+        if (target == TALK) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            keyboard();
+        } else if (left) {
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            words.clearFocus();
+            getSystemService(InputMethodManager.class).hideSoftInputFromWindow(words.getWindowToken(), 0);
+        }
+    }
+    private void keyboard() {
+        words.requestFocus();
+        words.post(() -> {
+            // Right after the page appears the phone may not accept the first request.
+            if (page == TALK && !getSystemService(InputMethodManager.class).showSoftInput(words, 0))
+                words.postDelayed(() -> { if (page == TALK) getSystemService(InputMethodManager.class).showSoftInput(words, 0); }, 250);
+        });
+    }
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused && page == TALK) keyboard();
     }
     @SuppressWarnings("deprecation") // The gesture back callback would need a newer minimum version.
     @Override public void onBackPressed() {
         if (page == EQ) open(BUDS);
         else if (page == BUTTONS) open(SETTINGS);
+        else if (page == TALK) open(from);
         else if (page != BUDS) open(BUDS);
         else super.onBackPressed();
     }
@@ -140,7 +182,7 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         back.setContentDescription("返回");
         back.setPadding(ui.dp(12), ui.dp(12), ui.dp(12), ui.dp(12));
         back.setBackground(ui.pressable(ui.shape(0, 24)));
-        back.setOnClickListener(v -> open(target));
+        back.setOnClickListener(v -> open(target == TALK ? from : target));
         row.addView(back, ui.size(48, 48));
         row.addView(ui.strong(text, 24));
         column.addView(row);
@@ -287,11 +329,15 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         });
         riding.title.setTypeface(Ui.MEDIUM);
         riding.title.setTextSize(17);
-        pauseStep = step(ride, "1", "");
-        step(ride, "2", "聽到「嗶嗶」，再點 Typeless 懸浮球講話。");
-        step(ride, "3", "講完 12 秒沒有下一句，音樂自己接回去。");
+        step(ride, "1", "出發前先打開講話頁。前面有輸入框，Typeless 的球才會出現。");
+        pauseStep = step(ride, "2", "");
+        step(ride, "3", "聽到「嗶嗶」，再點 Typeless 懸浮球講話。");
+        step(ride, "4", "講完 12 秒沒有下一句，音樂自己接回去。");
         TextView care = ui.text("聽到一聲低音，是手機在收：停掉，再點一次。嗶嗶之後不要再按耳機，會變成靜音。點懸浮球要碰手機，停好車再點。收音那段時間通透可能會關掉，車聲會變小。", 14, ui.quiet);
         ride.addView(care, ui.below(12));
+        Button talk = ui.button("打開講話頁", false);
+        talk.setOnClickListener(v -> open(TALK));
+        ride.addView(talk, ui.below(12));
 
         LinearLayout log = ui.card(column);
         ui.heading(log, "最近是誰在收");
@@ -314,6 +360,79 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         });
         more.addView(disable, ui.below(14));
     }
+    // ---- Talk page ----
+    private void buildTalk(LinearLayout column) {
+        backTitle(column, "講話", TALK);
+        LinearLayout head = ui.row();
+        head.setPadding(ui.dp(4), 0, 0, 0);
+        talkIcon = ui.icon(Glyph.Kind.MIC, ui.mint);
+        head.addView(talkIcon, ui.size(28, 28));
+        LinearLayout state = ui.column();
+        state.setPadding(ui.dp(12), 0, ui.dp(8), 0);
+        talkStage = ui.strong("", 18);
+        talkNote = ui.text("", 13, ui.quiet);
+        state.addView(talkStage);
+        state.addView(talkNote);
+        head.addView(state, Ui.share());
+        talkPrepare = ui.button("準備講話", true);
+        talkPrepare.setOnClickListener(v -> prepareNow());
+        head.addView(talkPrepare);
+        column.addView(head, ui.below(6));
+
+        words = new EditText(this);
+        words.setTextSize(20);
+        words.setTextColor(ui.text);
+        words.setHintTextColor(ui.quiet);
+        words.setHint("點 Typeless 懸浮球講話，字會出現在這裡");
+        words.setGravity(Gravity.TOP | Gravity.START);
+        words.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        words.setMinLines(5);
+        words.setBackground(ui.shape(ui.card, 20));
+        words.setPadding(ui.dp(18), ui.dp(16), ui.dp(18), ui.dp(16));
+        words.setSaveEnabled(false); // Kept in its own file below, also when Android closes the app.
+        words.setText(getSharedPreferences("talk", MODE_PRIVATE).getString("words", ""));
+        words.setSelection(words.length());
+        words.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) { }
+            @Override public void onTextChanged(CharSequence text, int start, int before, int count) { }
+            @Override public void afterTextChanged(Editable text) {
+                if (text.length() > 0) cleared = null;
+                renderTalkButtons();
+                words.removeCallbacks(keepWords);
+                words.postDelayed(keepWords, 400);
+            }
+        });
+        column.addView(words, ui.below(12));
+
+        lastSentence = ui.column();
+        lastSentence.setPadding(ui.dp(4), 0, ui.dp(4), 0);
+        column.addView(lastSentence, ui.below(4));
+
+        LinearLayout actions = ui.row();
+        Button copy = ui.button("複製", false);
+        copy.setOnClickListener(v -> {
+            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("講話", words.getText().toString()));
+            Toast.makeText(this, "複製好了", Toast.LENGTH_SHORT).show();
+        });
+        clear = ui.button("清空", false);
+        clear.setOnClickListener(v -> {
+            String back = cleared;
+            String now = words.getText().toString();
+            if (back != null) { cleared = null; words.setText(back); words.setSelection(back.length()); }
+            else if (!now.isEmpty()) { words.setText(""); cleared = now; }
+            renderTalkButtons();
+        });
+        actions.addView(copy, Ui.share());
+        LinearLayout.LayoutParams gap = Ui.share();
+        gap.leftMargin = ui.dp(10);
+        actions.addView(clear, gap);
+        column.addView(actions, ui.below(10));
+        column.addView(ui.text("字只留在這支手機，按清空就沒了。這一頁開著，螢幕不會自己關。", 13, ui.quiet), ui.below(10));
+        renderTalkButtons();
+    }
+    private void renderTalkButtons() { if (clear != null) clear.setText(cleared != null && words.length() == 0 ? "放回去" : "清空"); }
+    private void saveWords() { getSharedPreferences("talk", MODE_PRIVATE).edit().putString("words", words.getText().toString()).apply(); }
+
     private TextView step(LinearLayout parent, String number, String words) {
         LinearLayout row = ui.row();
         row.setGravity(Gravity.TOP);
@@ -569,7 +688,7 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         status.setText(prefs.getString("status", on ? "啟動中" : "已停止"));
         stripTitle.setText(on ? headline : "聽寫待命沒有開");
         stripNote.setText(!on ? "開了才能讓 Typeless 用耳機收音" : phone ? "點懸浮球停掉，再點一次" : live ? "點 Typeless 懸浮球講話"
-            : Prefs.riding(this) ? "騎車模式開著：暫停音樂就會準備" : "先按這裡，聽到嗶嗶再點懸浮球");
+            : Prefs.riding(this) ? "騎車模式開著：暫停音樂就會準備" : "按右邊，會打開輸入框讓你講");
         ((Glyph) stripIcon.getDrawable()).setColor(color);
         stripButton.setText(on ? "準備講話" : "開啟");
         show(stripButton, !live && !StandbyService.OPENING.equals(stage));
@@ -586,6 +705,15 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         gesture.note(s.googleAssistant() ? "試驗。耳機現在指定 Google 助理，要先到 Sound+ 改成手機預設助理"
             : (assistant == null ? "試驗。按耳機的語音助理鍵" : "試驗。" + assistant) + "就準備好，不用等音樂。第一次手機會問用哪個 App，選這一個");
         always.show(Prefs.keepVoiceReady(this));
+        talkStage.setText(on ? headline : "聽寫待命沒有開");
+        talkStage.setTextColor(phone || live ? color : ui.text);
+        talkNote.setText(phone ? "點懸浮球停掉，再點一次" : live ? "點 Typeless 懸浮球講話" : StandbyService.OPENING.equals(stage) ? "聽到嗶嗶再點懸浮球"
+            : on ? "先按右邊，或暫停音樂" : "開了才能用耳機收音");
+        ((Glyph) talkIcon.getDrawable()).setColor(color);
+        talkPrepare.setText(on ? "準備講話" : "開啟");
+        show(talkPrepare, !phone && !live && !StandbyService.OPENING.equals(stage));
+        if (page == TALK && live && !stage.equals(talkedStage) && !words.hasFocus()) keyboard();
+        talkedStage = stage;
         renderSentences();
     }
     private void renderSentences() {
@@ -593,6 +721,7 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         if (log.equals(shownSentences)) return;
         shownSentences = log;
         sentenceList.removeAllViews();
+        lastSentence.removeAllViews();
         if (log.isEmpty()) {
             sentenceList.addView(ui.text("還沒有紀錄。講一句試試，這裡會寫是耳機還是手機收的。", 15, ui.quiet));
             return;
@@ -618,7 +747,13 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
             row.addView(words, Ui.share());
             row.addView(tag);
             sentenceList.addView(row, Ui.fill());
+            if (lastSentence.getChildCount() == 0) lastSentence.addView(newest(parts[0], parts[1], phone, headset), Ui.fill()); // The newest line comes first.
         }
+    }
+    private TextView newest(String time, String who, boolean phone, boolean headset) {
+        TextView line = ui.text("上一句（" + time.substring(time.indexOf(' ') + 1) + "）：" + who + "收的", 15, phone ? ui.orange : headset ? ui.mint : ui.quiet);
+        line.setTypeface(Ui.MEDIUM);
+        return line;
     }
     private void renderSettings(JabraState s) {
         boolean ready = s.ready() && s.known();
@@ -636,6 +771,7 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
     private void prepareNow() {
         if (!prefs.getBoolean("enabled", false)) { begin(); return; }
         startForegroundService(new Intent(this, StandbyService.class).setAction(StandbyService.PREPARE));
+        if (page != TALK) open(TALK); // Without a text field in front there is no bubble to tap.
     }
     private void wake() {
         if (prefs.getBoolean("enabled", false) && Prefs.permitted(this)) startForegroundService(new Intent(this, StandbyService.class));
@@ -672,6 +808,8 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
     }
     @Override protected void onResume() { super.onResume(); render(); }
     @Override protected void onStop() {
+        words.removeCallbacks(keepWords);
+        saveWords();
         prefs.unregisterOnSharedPreferenceChangeListener(this);
         link.detach(this);
         super.onStop();

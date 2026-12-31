@@ -74,7 +74,49 @@ public class ScreensTest {
             picture(a, theme + "-6-eq");
             a.open(4);
             picture(a, theme + "-7-buttons");
+            a.open(5);
+            picture(a, theme + "-8-talk");
         }
+    }
+    private static <T extends View> T find(View root, Class<T> kind, String text) {
+        if (kind.isInstance(root) && root.isShown() && (text == null || text.contentEquals(((android.widget.TextView) root).getText()))) return kind.cast(root);
+        if (root instanceof android.view.ViewGroup) for (int i = 0; i < ((android.view.ViewGroup) root).getChildCount(); i++) {
+            T found = find(((android.view.ViewGroup) root).getChildAt(i), kind, text);
+            if (found != null) return found;
+        }
+        return null;
+    }
+    @Test public void preparingOpensATextFieldForTheBubble() throws Exception {
+        try (ActivityController<MainActivity> c = open()) {
+            MainActivity a = c.get();
+            View root = a.getWindow().getDecorView();
+            Prefs.of(a).edit().putBoolean("enabled", true).putString(StandbyService.STAGE, StandbyService.IDLE).commit();
+            shadowOf(Looper.getMainLooper()).idle();
+            assertNull(find(root, android.widget.EditText.class, null));
+            find(root, android.widget.Button.class, "準備講話").performClick();
+            shadowOf(Looper.getMainLooper()).idle();
+            android.widget.EditText words = find(root, android.widget.EditText.class, null);
+            assertNotNull(words);
+            assertTrue(words.hasFocus());
+            assertTrue(shadowOf(a.getSystemService(android.view.inputmethod.InputMethodManager.class)).isSoftInputVisible());
+            assertTrue("The headset microphone is being prepared", started(StandbyService.PREPARE));
+            words.setText("第一句。");
+            find(root, android.widget.Button.class, "清空").performClick();
+            assertEquals(0, words.length());
+            find(root, android.widget.Button.class, "放回去").performClick();
+            assertEquals("第一句。", words.getText().toString());
+            a.onBackPressed();
+            assertNull(find(root, android.widget.EditText.class, null));
+        }
+        try (ActivityController<MainActivity> again = open()) {
+            again.get().open(5);
+            assertEquals("第一句。", find(again.get().getWindow().getDecorView(), android.widget.EditText.class, null).getText().toString());
+        }
+    }
+    private static boolean started(String action) {
+        for (android.content.Intent next; (next = shadowOf(RuntimeEnvironment.getApplication()).getNextStartedService()) != null; )
+            if (action.equals(next.getAction())) return true;
+        return false;
     }
     @Test public void everyPageOpensInDaylight() throws Exception { tour("light"); }
     @Test @Config(qualifiers = "w411dp-h891dp-night-xhdpi") public void everyPageOpensAtNight() throws Exception { tour("dark"); }

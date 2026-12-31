@@ -11,7 +11,7 @@
     <application android:label="耳機聽寫待命" android:allowBackup="false" android:dataExtractionRules="@xml/backup_policy"
         android:theme="@android:style/Theme.DeviceDefault.DayNight" android:icon="@drawable/headset">
         <activity android:name=".LevelActivity" android:exported="false"/>
-        <activity android:name=".MainActivity" android:exported="true">
+        <activity android:name=".MainActivity" android:exported="true" android:windowSoftInputMode="stateHidden|adjustResize">
             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
         </activity>
         <!-- No screen of its own. The alias is off until the person turns on the headset gesture. -->
