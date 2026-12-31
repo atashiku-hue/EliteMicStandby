@@ -96,6 +96,18 @@ final class HeadsetVoiceSession implements BluetoothProfile.ServiceListener {
         }
     }
 
+    boolean anotherHeadsetTalks(AudioDeviceInfo route) {
+        if (profile == null) return false;
+        try {
+            List<BluetoothDevice> connected = profile.getConnectedDevices();
+            BluetoothDevice device = match(connected, route);
+            for (BluetoothDevice other : connected) if (!other.equals(device) && profile.isAudioConnected(other)) return true;
+            return false;
+        } catch (SecurityException | IllegalStateException unavailable) {
+            return false;
+        }
+    }
+
     State evaluate(AudioDeviceInfo route) {
         if (profile == null) return binding && SystemClock.elapsedRealtime() < profileDeadline
             ? State.CONNECTING : State.UNAVAILABLE;

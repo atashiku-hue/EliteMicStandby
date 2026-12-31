@@ -151,6 +151,8 @@ public class HeadsetVoiceTest {
     }
     public static class DirectVoiceCapableService extends StandbyService {
         @Override boolean directVoiceSupported() { return true; }
+        // These tests cover the assistant command, which is now the second way in.
+        @Override boolean callDoorFirst() { return false; }
     }
     @Test public void pre16NeverInitiatesHeadsetCommandEvenWhenHeadsetSupportsIt() {
         var s=new HeadsetVoiceSession(adapter, () -> {}, false);

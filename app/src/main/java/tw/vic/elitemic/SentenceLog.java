@@ -66,7 +66,7 @@ final class SentenceLog {
     private void finish(long now) {
         if (first == null) return;
         String who = first == last ? first.label
-            : first.label + " → " + last.label + "（第 " + (switched - started) / 1000 + " 秒換）";
+            : first.label + " → " + last.label + "（第 " + (switched - started < 1000 ? "0." + (switched - started) / 100 : String.valueOf((switched - started) / 1000)) + " 秒換）";
         String line = startedAt + "　" + who + "　" + (now - started) / 1000 + " 秒" + (trigger.isEmpty() ? "" : "　" + trigger + (early ? "，" + EARLY : ""));
         first = null;
         last = Source.UNKNOWN;

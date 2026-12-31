@@ -27,6 +27,19 @@ public class RidingModeTest {
     public static class Riding extends HeadsetVoiceTest.NativeModeService {
         final java.util.ArrayList<Boolean> cues = new java.util.ArrayList<>();
         @Override void cue(boolean good) { cues.add(good); super.cue(good); }
+        /** The system opens the headset link when it is asked for as the communication device. */
+        BluetoothHeadset link;
+        BluetoothDevice earbuds;
+        boolean answers = true;
+        @Override boolean callDoorFirst() { return true; }
+        @Override boolean routeTo(AudioDeviceInfo target) {
+            boolean ok = super.routeTo(target);
+            if (answers) new android.os.Handler(Looper.getMainLooper()).postDelayed(() -> {
+                if (ReflectionHelpers.<Boolean>getField(this,"requested")) link.startVoiceRecognition(earbuds);
+            },90);
+            return ok;
+        }
+        @Override void unroute() { super.unroute(); if (answers) link.stopVoiceRecognition(earbuds); }
     }
     private Context app;
     private BluetoothDevice jabra;
@@ -50,6 +63,8 @@ public class RidingModeTest {
         MainActivity.talking = true;
         ctl = Robolectric.buildService(Riding.class).create();
         service = ctl.get();
+        service.link = profile;
+        service.earbuds = jabra;
         audio = service.getSystemService(AudioManager.class);
         shadowOf(audio).setAvailableCommunicationDevices(List.of(port(AudioDeviceInfo.TYPE_BLUETOOTH_SCO,29)));
         shadowOf(audio).addInputDevice(port(AudioDeviceInfo.TYPE_BLUETOOTH_SCO,37),true);
@@ -307,16 +322,49 @@ public class RidingModeTest {
         assertEquals(List.of(true),service.cues);
         assertEquals(47,audio.getCommunicationDevice().getId());
     }
-    @Test public void headsetOpensAtOnceWhenMusicStopsShortlyAfterDictationBegins() {
+    /** The ZenFone log of 12/31: three phrases began 1.4 to 1.6 s before the headset was asked for. */
+    @Test public void headsetOpensAtOnceEvenWhileTheVideoStillCountsAsPlaying() {
         for (boolean riding : new boolean[]{true,false}) {
             Prefs.of(app).edit().putBoolean(Prefs.RIDING,riding).commit();
-            music(true); wait(5000);
-            record(phoneMic()); wait(300);
-            assertFalse("Music still owns the headset",voice());
-            music(false); wait(50);
-            assertTrue("0.5.12 waited 2.5 seconds here",voice());
+            music(true); wait(8000);
+            Object before = shadowOf(audio).getLastAudioFocusRequest();
+            record(phoneMic()); wait(200);
+            assertTrue("0.7.5 waited here until the video had stopped",voice());
+            assertSame("Taking the focus away could end the dictation",before,shadowOf(audio).getLastAudioFocusRequest());
+            wait(1200); music(false); wait(2000);
+            assertTrue(voice());
             record(null); wait(15000);
             assertFalse(voice());
         }
+    }
+    @Test public void aVideoThatKeepsPlayingGetsTheHeadsetBackOnce() {
+        music(true); wait(8000);
+        record(phoneMic()); wait(300);
+        assertTrue(voice());
+        wait(5000);
+        assertFalse("The video did not stop",voice());
+        for (int i = 0; i < 10; i++) { wait(500); assertFalse("Not again in the same phrase",voice()); }
+        record(null); wait(4000);
+        record(phoneMic()); wait(300);
+        assertTrue("The next phrase may try again",voice());
+    }
+    @Test public void theAssistantCommandIsOnlyTheSecondWayIn() {
+        service.answers = false; // The plain request selects the port, but the link never opens.
+        assertTrue(service.prepareOnce());
+        wait(1400);
+        assertFalse(voice());
+        wait(1200);
+        assertTrue("Opened the way 0.7.5 did it",voice());
+        wait(500);
+        assertEquals(List.of(true),service.cues);
+        assertTrue(ReflectionHelpers.<HeadsetVoiceSession>getField(service,"voice").ownsSession());
+    }
+    @Test public void thePlainRequestAloneIsEnough() {
+        assertTrue(service.prepareOnce());
+        wait(300);
+        assertEquals("Beeps within a third of a second",List.of(true),service.cues);
+        assertFalse(ReflectionHelpers.<HeadsetVoiceSession>getField(service,"voice").ownsSession());
+        wait(25000);
+        assertFalse(voice());
     }
 }

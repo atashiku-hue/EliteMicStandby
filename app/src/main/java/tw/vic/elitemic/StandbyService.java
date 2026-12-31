@@ -42,6 +42,12 @@ public class StandbyService extends Service {
     private long pausedSince = -1, pauseRequestDeadline, mediaGraceUntil;
     private AudioFocusRequest musicHold;
     private final Runnable pauseCheck = this::queue;
+    // Measured on the ZenFone on 12/31: asked for as the communication device, the headset gives sound in about
+    // 0.1 s. Going through the assistant command first cost about 1.5 s, and the phone recorded the opening words.
+    private static final long CALL_DOOR_MS = 1500;
+    private long callDoorSince = -1;
+    private boolean callDoorFailed;
+    private final Runnable callDoorCheck = this::queue;
     private final Runnable checkSource = this::checkSource;
     private final Runnable playMusic = this::playMusic;
 
@@ -64,6 +70,9 @@ public class StandbyService extends Service {
         preparedRecording = betweenPhrases = false;
         preparationConfirmed = false;
         main.removeCallbacks(checkSource);
+        main.removeCallbacks(callDoorCheck);
+        callDoorSince = -1;
+        callDoorFailed = directTap = false;
         resumeMusic = dictated = cueWhenReady = sourceChecked = false;
         mediaGraceUntil = 0;
         releaseMusic();
@@ -227,6 +236,8 @@ public class StandbyService extends Service {
         resumePending = resumeMusic = dictated = sourceChecked = false;
         cueWhenReady = !AUTOMATIC.equals(trigger);
         main.removeCallbacks(playMusic);
+        callDoorSince = -1;
+        callDoorFailed = directTap = false;
         preparedDevice = target.getId();
         automaticHeadset = target.getType() == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ? voice.deviceFor(target) : null;
         lastRecordingSeen = -1;
@@ -238,6 +249,21 @@ public class StandbyService extends Service {
         report("正在為本次聽寫連接耳麥，請等就緒提示");
         queue();
     }
+    boolean callDoorFirst() { return true; }
+    /** True while the plain request is given its chance. After that the assistant command takes over as before. */
+    private boolean openingAsCall(AudioDeviceInfo target) {
+        if (!callDoorFirst() || preparedDevice < 0 || callDoorFailed || voice.ownsSession()
+                || voice.audioConnected(target) || voice.anotherHeadsetTalks(target)) return false;
+        long now = SystemClock.elapsedRealtime();
+        if (callDoorSince < 0) callDoorSince = now;
+        long remaining = CALL_DOOR_MS - (now - callDoorSince);
+        if (remaining <= 0) { callDoorFailed = true; return false; }
+        main.removeCallbacks(callDoorCheck);
+        main.postDelayed(callDoorCheck, Math.min(remaining, 100));
+        return true;
+    }
+    boolean routeTo(AudioDeviceInfo target) { return audio.setCommunicationDevice(target); }
+    void unroute() { audio.clearCommunicationDevice(); }
     private boolean hasMatchingInput(AudioDeviceInfo target) {
         String wanted = target.getAddress();
         int candidates = 0;
@@ -263,7 +289,7 @@ public class StandbyService extends Service {
         if (preparedDevice != target.getId()) return;
         if (target.getType() == AudioDeviceInfo.TYPE_BLUETOOTH_SCO && !voice.audioConnected(target)) {
             report("等待耳機實際接通語音通道");
-            later(350);
+            later(100);
             return;
         }
         if (!hasMatchingInput(target)) {
@@ -362,7 +388,7 @@ public class StandbyService extends Service {
         return false;
     }
     private boolean waitingForMusicToStop() {
-        if (preparedDevice < 0 || musicHold == null || !playingMedia()) return false;
+        if (preparedDevice < 0 || (musicHold == null && !directTap) || !playingMedia()) return false;
         long remaining = mediaGraceUntil - SystemClock.elapsedRealtime();
         if (remaining <= 0) return false;
         main.removeCallbacks(pauseCheck);
@@ -392,24 +418,21 @@ public class StandbyService extends Service {
     private static final long RECORDING_TAIL_MS = 1500;
     boolean visibleRecording() { return !audio.getActiveRecordingConfigurations().isEmpty(); }
 
-    // The bubble was tapped while a video plays. The video stops a moment later, so look again until it has.
+    // The bubble was tapped while a video plays. Android reports the video as playing for more than a second after it
+    // stopped, so waiting for that loses the opening words. Open the headset now and give the video time to stop.
+    // Never ask for the audio focus here: the dictation app holds it, and could give up when it loses it.
     private static final long MEDIA_STOP_MS = 3000;
-    private long directSince = -1;
-    private void awaitMediaStop() {
-        if (preparedDevice >= 0 || !visibleRecording()) { directSince = -1; return; }
-        long now = SystemClock.elapsedRealtime();
-        if (directSince < 0) directSince = now;
-        if (!playingMedia() || now - directSince > MEDIA_STOP_MS) return;
-        main.removeCallbacks(pauseCheck);
-        main.postDelayed(pauseCheck, 200);
-    }
+    private boolean directTap, mediaWon;
     private boolean nativeIdle() {
-        awaitMediaStop();
-        if (preparedDevice < 0 && !Prefs.keepVoiceReady(this) && visibleRecording() && !playingMedia()) {
+        if (!visibleRecording()) mediaWon = false;
+        if (preparedDevice < 0 && !Prefs.keepVoiceReady(this) && visibleRecording() && !mediaWon) {
+            boolean playing = playingMedia();
             AudioDeviceInfo port = target(audio.getCommunicationDevice());
             if (port != null) {
                 beginPreparation(port, "直接點懸浮球");
-                resumeMusic = stoppedByDictation; // Some players do not continue by themselves.
+                directTap = playing;
+                if (playing) mediaGraceUntil = SystemClock.elapsedRealtime() + MEDIA_STOP_MS;
+                resumeMusic = playing || stoppedByDictation; // Some players do not continue by themselves.
             }
             stoppedByDictation = false;
         }
@@ -582,7 +605,10 @@ public class StandbyService extends Service {
                 AudioDeviceInfo candidate = target(audio.getCommunicationDevice());
                 if (call) cancelPreparation("通話或通訊模式優先");
                 else if (hasExternalMicrophone()) cancelPreparation("USB 或有線麥克風優先");
-                else if (playingMedia() && !waitingForMusicToStop()) cancelPreparation("系統仍偵測到媒體播放");
+                else if (playingMedia() && !waitingForMusicToStop()) {
+                    mediaWon = visibleRecording(); // Do not fight over the headset for the rest of this phrase.
+                    cancelPreparation("系統仍偵測到媒體播放");
+                }
                 else if (candidate == null || candidate.getId() != preparedDevice) {
                     // During HFP negotiation the same headset may disappear or return under another audio port.
                     // Keep the original preparation deadline. Explicit disconnection still cancels immediately.
@@ -633,8 +659,15 @@ public class StandbyService extends Service {
             AudioDeviceInfo current=audio.getCommunicationDevice();
             AudioDeviceInfo target=call?null:target(current);
             boolean classic = target == null ? !multipleHeadsets : target.getType()==AudioDeviceInfo.TYPE_BLUETOOTH_SCO;
+            boolean callDoor = classic && target != null && openingAsCall(target);
+            if (callDoorFailed && callDoorSince >= 0) {
+                callDoorSince = -1;
+                release();
+                policy.reset();
+                current = audio.getCommunicationDevice();
+            }
             if (call || !classic) voice.reset();
-            else if (!requested || voice.ownsSession()) {
+            else if (!callDoor && (!requested || voice.ownsSession())) {
                 HeadsetVoiceSession.State state;
                 try { state = voice.evaluate(target); }
                 catch (RuntimeException unavailable) { voice.reset(); state = HeadsetVoiceSession.State.UNAVAILABLE; }
@@ -687,7 +720,7 @@ public class StandbyService extends Service {
                 try {
                     try { openStandbyTrack(target); }
                     catch (IllegalStateException | IllegalArgumentException unavailable) { closeStandbyTrack(); }
-                    requested=audio.setCommunicationDevice(target);
+                    requested=routeTo(target);
                     if(requested){
                         requestedId=id;
                         report("等候 Android 確認耳機路由");
@@ -749,7 +782,7 @@ public class StandbyService extends Service {
     }
 
     private void release(){
-        if(requested){try{audio.clearCommunicationDevice();}catch(RuntimeException ignored){}}
+        if(requested){try{unroute();}catch(RuntimeException ignored){}}
         requested=false;requestedId=-1;
         closeStandbyTrack();
     }
