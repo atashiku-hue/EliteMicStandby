@@ -132,49 +132,62 @@ public class RidingModeTest {
         assertTrue(log[1],log[1].contains("耳機　6 秒"));
     }
     private String stage() { return Prefs.of(app).getString(StandbyService.STAGE,""); }
-    @Test public void aTapTellsWhenToSpeakOnlyAfterTheLinkIsReallyOpen() {
+    @Test public void aBeepTellsWhenToSpeakAfterTheTap() {
         Prefs.of(app).edit().putBoolean(Prefs.RIDING,false).commit();
-        service.answers = false; // Android already names the headset, but its link is still closed.
-        record(headsetMic());
-        wait(700);
+        assertTrue(service.prepareOnce());
+        wait(3000);
+        assertEquals(StandbyService.READY,stage());
+        for (int phrase = 1; phrase <= 2; phrase++) {
+            record(headsetMic()); wait(500);
+            assertEquals(StandbyService.WARMING,stage());
+            assertEquals(phrase-1,service.beeps);
+            wait(500);
+            assertEquals(StandbyService.HEADSET,stage());
+            wait(4000);
+            assertEquals("Once for each phrase",phrase,service.beeps);
+            record(null); wait(3000);
+        }
+    }
+    @Test public void aHeadsetThatIsNamedButNotOpenYetIsNotReady() {
+        service.answers = false;
+        assertTrue(service.prepareOnce());
+        record(headsetMic()); wait(700);
         assertFalse(voice());
         assertEquals(StandbyService.WARMING,stage());
-        assertEquals(0,service.beeps);
         profile.startVoiceRecognition(jabra);
         wait(500);
         assertEquals("Open, but not settled",StandbyService.WARMING,stage());
-        assertEquals(0,service.beeps);
         wait(700);
         assertEquals(StandbyService.HEADSET,stage());
         assertEquals(1,service.beeps);
-        wait(5000);
-        assertEquals("Once for each phrase",1,service.beeps);
-        record(null); wait(3000);
-        record(headsetMic()); wait(100);
-        assertEquals(StandbyService.WARMING,stage());
-        wait(400);
-        assertEquals("The link stayed open, so the next phrase starts sooner",StandbyService.HEADSET,stage());
-        assertEquals(2,service.beeps);
-        record(null);
     }
     @Test public void theBeepCanBeTurnedOffAndThePhoneNeverGetsIt() {
         Prefs.of(app).edit().putBoolean(Prefs.GO_BEEP,false).commit();
+        assertTrue(service.prepareOnce()); wait(1000);
         record(headsetMic()); wait(3000);
         assertEquals(StandbyService.HEADSET,stage());
         assertEquals(0,service.beeps);
-        record(null); wait(1000);
+        record(null); wait(14000);
         Prefs.of(app).edit().putBoolean(Prefs.GO_BEEP,true).commit();
         record(phoneMic()); wait(3000);
         assertEquals(StandbyService.PHONE,stage());
         assertEquals(0,service.beeps);
         record(null);
     }
-    @Test public void aPhraseStartedBeforeTheBeepsIsNamed() {
+    @Test public void aPhraseStartedBeforeTheBeepsIsLeftToThePhone() {
+        service.answers = false;
         assertTrue(service.prepareOnce());
-        record(phoneMic()); wait(4000); record(null);
-        assertTrue(sentences(),sentences().contains("手機"));
-        assertTrue(sentences(),sentences().contains("按準備，"+SentenceLog.EARLY));
+        wait(100);
+        assertNotNull(audio.getCommunicationDevice());
+        record(phoneMic()); wait(300);
+        assertNull("Opening goes no further once the phone is recording",audio.getCommunicationDevice());
+        service.answers = true;
+        wait(4000);
+        assertFalse(voice());
+        record(null);
+        assertTrue(sentences(),sentences().contains("手機　4 秒　按準備，"+SentenceLog.EARLY));
         wait(2000);
+        assertTrue(voice());
         record(headsetMic()); wait(3000); record(null);
         assertFalse(sentences(),sentences().split("\n")[0].contains(SentenceLog.EARLY));
     }
@@ -194,9 +207,12 @@ public class RidingModeTest {
         music(true); wait(8000);
         record(phoneMic()); wait(500); // The player notices the dictation a moment later, without telling us.
         shadowOf(audio).setIsMusicActive(false);
-        wait(1500);
-        assertTrue("The headset opens during the first phrase",voice());
-        wait(3000); record(null);
+        wait(4500);
+        assertFalse("The phone is recording, so the headset stays closed",voice());
+        record(null);
+        wait(1000);
+        assertTrue(voice());
+        assertEquals("Two beeps: the next one is the headset's",List.of(true),service.cues);
         assertNotNull("The video may not cut in between two phrases",shadowOf(audio).getLastAudioFocusRequest());
         wait(5000);
         assertTrue(voice());
@@ -302,24 +318,46 @@ public class RidingModeTest {
         // The dictation app starts recording and the player stops at the same moment.
         shadowOf(audio).setIsMusicActive(false);
         record(phoneMic());
-        wait(500);
-        assertTrue("No idle delay while someone is already speaking",voice());
-        wait(1500);
+        wait(2000);
+        assertFalse(voice());
+        assertNull("The route is not touched either",audio.getCommunicationDevice());
         assertEquals("One low tone: the phone is recording",List.of(false),service.cues);
+        assertEquals(StandbyService.PHONE,stage());
         assertTrue(Prefs.of(app).getString("status","").contains("手機在收"));
         record(null);
         music(true);  // The player resumes when dictation ends...
-        assertNotNull(shadowOf(audio).getLastAudioFocusRequest());
-        assertTrue("...and is asked to pause again",voice());
+        assertNotNull("...and is asked to pause again",shadowOf(audio).getLastAudioFocusRequest());
         wait(200); music(false); wait(4000);
         assertTrue("Ready for the retry",voice());
+        assertEquals(List.of(false,true),service.cues);
         record(headsetMic()); wait(5000); record(null);
         wait(14000);
         assertFalse(voice());
         assertNotNull(shadowOf(audio).getLastAbandonedAudioFocusRequest());
         String[] log = sentences().split("\n");
         assertTrue(log[0],log[0].contains("耳機　5 秒"));
-        assertTrue(log[1],log[1].contains("手機　2 秒"));
+        assertTrue(log[1],log[1].contains("手機　2 秒　直接點懸浮球"));
+    }
+    @Test public void withoutANextPhraseTheHeadsetIsGivenBackSoon() {
+        Prefs.of(app).edit().putBoolean(Prefs.RIDING,false).commit();
+        record(phoneMic()); wait(3000); record(null);
+        wait(5000);
+        assertTrue(voice());
+        wait(9000);
+        assertFalse(voice());
+        assertEquals(0,playKeys());
+    }
+    /** The ZenFone log of 12/31 12:39: the headset was let go 2 s before the tap, then asked for again during the phrase. */
+    @Test public void aPhraseSoonAfterLettingGoIsNotTouched() {
+        assertTrue(service.prepareOnce()); wait(1000);
+        SoundCheckActivity.busyUntil = android.os.SystemClock.elapsedRealtime() + 10000;
+        service.onStartCommand(null,0,2); wait(1500);
+        assertFalse(voice());
+        SoundCheckActivity.busyUntil = 0;
+        service.onStartCommand(null,0,3); wait(1000);
+        record(phoneMic());
+        for (int i = 0; i < 50; i++) { wait(100); assertNull(audio.getCommunicationDevice()); }
+        record(null);
     }
     @Test public void switchingMicrophoneInsideOnePhraseIsWrittenDown() {
         record(phoneMic()); wait(2000);
@@ -362,31 +400,30 @@ public class RidingModeTest {
         assertEquals(List.of(true),service.cues);
         assertEquals(47,audio.getCommunicationDevice().getId());
     }
-    /** The ZenFone log of 12/31: three phrases began 1.4 to 1.6 s before the headset was asked for. */
-    @Test public void headsetOpensAtOnceEvenWhileTheVideoStillCountsAsPlaying() {
+    @Test public void theHeadsetIsNeverOpenedDuringAPhonePhrase() {
         for (boolean riding : new boolean[]{true,false}) {
             Prefs.of(app).edit().putBoolean(Prefs.RIDING,riding).commit();
             music(true); wait(8000);
             Object before = shadowOf(audio).getLastAudioFocusRequest();
-            record(phoneMic()); wait(200);
-            assertTrue("0.7.5 waited here until the video had stopped",voice());
+            record(phoneMic()); wait(1400);
+            music(false);
+            for (int i = 0; i < 40; i++) { wait(200); assertFalse(voice()); }
             assertSame("Taking the focus away could end the dictation",before,shadowOf(audio).getLastAudioFocusRequest());
-            wait(1200); music(false); wait(2000);
+            record(null); wait(1500);
             assertTrue(voice());
-            record(null); wait(15000);
+            wait(15000);
             assertFalse(voice());
         }
     }
-    @Test public void aVideoThatKeepsPlayingGetsTheHeadsetBackOnce() {
+    @Test public void aVideoThatKeepsPlayingKeepsTheHeadset() {
         music(true); wait(8000);
-        record(phoneMic()); wait(300);
-        assertTrue(voice());
-        wait(5000);
-        assertFalse("The video did not stop",voice());
-        for (int i = 0; i < 10; i++) { wait(500); assertFalse("Not again in the same phrase",voice()); }
-        record(null); wait(4000);
-        record(phoneMic()); wait(300);
-        assertTrue("The next phrase may try again",voice());
+        record(phoneMic()); wait(5000);
+        assertFalse(voice());
+        record(null); wait(5000);
+        assertFalse("It did not pause when asked",voice());
+        wait(20000);
+        assertFalse(voice());
+        assertNotNull(shadowOf(audio).getLastAbandonedAudioFocusRequest());
     }
     @Test public void theAssistantCommandIsOnlyTheSecondWayIn() {
         service.answers = false; // The plain request selects the port, but the link never opens.
@@ -413,7 +450,7 @@ public class RidingModeTest {
         shadowOf(audio).removeInputDevice(port(AudioDeviceInfo.TYPE_BLUETOOTH_SCO,37),true);
         shadowOf(audio).setAvailableCommunicationDevices(List.of(port(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE,3),port(AudioDeviceInfo.TYPE_BLE_HEADSET,61)));
         shadowOf(audio).addInputDevice(port(AudioDeviceInfo.TYPE_BLE_HEADSET,62),true);
-        record(phoneMic());
+        assertTrue(service.prepareOnce());
         wait(1200);
         assertEquals(61, audio.getCommunicationDevice().getId());
         assertFalse(profile.isAudioConnected(jabra));

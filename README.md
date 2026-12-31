@@ -29,7 +29,7 @@ EliteMicStandby manages Jabra Elite 10 earbuds and prepares their microphone for
 2. 聽到「嗶嗶」再點 Typeless 懸浮球。之後不要再按耳機，會變成靜音。
 3. 講完留 12 秒接下一句。沒有下一句，音樂自己接回去。
 
-聽到一聲低音，代表那一句是手機在收：停掉，再點一次。App 首頁會列出最近十句是哪支麥克風收的。點懸浮球要碰手機，請停好車再點；收音時耳機通透可能會關掉。
+聽到一聲低音，代表那一句是手機在收：照常講完，等「嗶嗶」，下一句就是耳機收。App 首頁會列出最近十句是哪支麥克風收的。點懸浮球要碰手機，請停好車再點；收音時耳機通透可能會關掉。
 
 **Riding mode.** Pausing music from the earbud opens the headset microphone first. Two short beeps mean the microphone is ready; then tap the dictation bubble. One low tone means the phone microphone is recording that phrase. The headset stays ready for 12 seconds between phrases, and music paused this way continues afterwards. Navigation prompts, alarms and gaps between tracks do not open the microphone. Stop the vehicle before touching the phone.
 

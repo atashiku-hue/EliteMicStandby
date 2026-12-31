@@ -28,6 +28,8 @@ public class SoundCheckActivity extends Activity {
     static final int SECONDS = 10;
     /** The standby service lets go of the headset while this is set. */
     static volatile long busyUntil;
+    /** Our own recording is running. It is no phrase, so it is not written down. */
+    static volatile boolean measuring;
     static boolean busy() { return SystemClock.elapsedRealtime() < busyUntil; }
 
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -138,6 +140,7 @@ public class SoundCheckActivity extends Activity {
         results.removeAllViews();
         quietPlayer();
         busyUntil = SystemClock.elapsedRealtime() + 120000;
+        measuring = true;
         wakeStandby();
         worker.execute(this::compare);
     }
@@ -171,6 +174,7 @@ public class SoundCheckActivity extends Activity {
         }
         report = all.toString();
         busyUntil = 0;
+        measuring = false;
         main.post(() -> {
             if (stopped) return;
             step.show(StateBar.Kind.DONE, "比好了", "可以先各聽一次，再傳給 Claude");
@@ -320,6 +324,7 @@ public class SoundCheckActivity extends Activity {
     }
     @Override protected void onDestroy() {
         stopped = true;
+        measuring = false;
         if (busyUntil != 0) { busyUntil = 0; wakeStandby(); }
         worker.shutdown();
         super.onDestroy();

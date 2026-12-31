@@ -372,7 +372,7 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         pauseStep = step(ride, "2", "");
         step(ride, "3", "聽到「嗶嗶」，再點 Typeless 懸浮球講話。");
         step(ride, "4", "講完 12 秒沒有下一句，音樂自己接回去。離開講話頁就不會。");
-        TextView care = ui.text("聽到一聲低音，是手機在收：停掉，再點一次。嗶嗶之後不要再按耳機，會變成靜音。點懸浮球要碰手機，停好車再點。收音那段時間通透可能會關掉，車聲會變小。", 14, ui.quiet);
+        TextView care = ui.text("聽到一聲低音，是手機在收：照常講完，等「嗶嗶」，下一句就是耳機。嗶嗶之後不要再按耳機，會變成靜音。點懸浮球要碰手機，停好車再點。收音那段時間通透可能會關掉，車聲會變小。", 14, ui.quiet);
         ride.addView(care, ui.below(12));
         Button talk = ui.button("打開講話頁", false);
         talk.setOnClickListener(v -> open(TALK));
@@ -386,7 +386,7 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         LinearLayout more = ui.card(column);
         ui.heading(more, "進階");
         gesture = ui.line(more, "用耳機手勢開麥克風").toggle((button, on) -> { VoiceCommand.setEnabled(this, on); render(); });
-        ui.line(more, "可以講的時候嗶一聲").note("點球以後 Jabra 要一下子才接通，等嗶再講才不會吃字").toggle((button, on) ->
+        ui.line(more, "可以講的時候嗶一聲").note("點球後等嗶再講，開頭比較不會被吃掉").toggle((button, on) ->
             prefs.edit().putBoolean(Prefs.GO_BEEP, on).apply()).show(Prefs.goBeep(this));
         always = ui.line(more, "持續開啟耳麥").note("不用等，但通透和音質可能一直受影響").toggle((button, on) -> {
             prefs.edit().putBoolean(Prefs.KEEP_VOICE_READY, on).apply();
@@ -472,7 +472,7 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
             Toast.makeText(this, "複製好了，貼給 Claude", Toast.LENGTH_SHORT).show();
         });
         column.addView(copyTrace, ui.below(10));
-        Button compare = ui.button("念稿測試：看開頭有沒有被吃掉", false);
+        Button compare = ui.button("念稿測試：Jabra 和手機各念兩句", false);
         compare.setOnClickListener(v -> startActivity(new Intent(this, ReadingActivity.class)));
         column.addView(compare, ui.below(10));
         column.addView(ui.text("字只留在這支手機，按清空就沒了。這一頁開著，螢幕不會自己關。", 13, ui.quiet), ui.below(10));
@@ -755,9 +755,9 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
             : (assistant == null ? "試驗。按耳機的語音助理鍵" : "試驗。" + assistant) + "就準備好，不用等音樂。第一次手機會問用哪個 App，選這一個");
         always.show(Prefs.keepVoiceReady(this));
         boolean opening = StandbyService.OPENING.equals(stage);
-        if (warming) talkBar.show(StateBar.Kind.HOLD, "先不要講", Prefs.goBeep(this) ? "Jabra 正在接通，聽到「嗶」再講" : "Jabra 正在接通，等這裡變綠再講");
+        if (warming) talkBar.show(StateBar.Kind.HOLD, "先不要講", Prefs.goBeep(this) ? "聽到「嗶」再講" : "等這裡變綠再講");
         else if (StandbyService.HEADSET.equals(stage)) talkBar.show(StateBar.Kind.HEADSET, "現在講", "Jabra 正在收。講完再點一次球");
-        else if (phone) talkBar.show(StateBar.Kind.PHONE, "這句是手機在收", "想用 Jabra：點球停掉，再點一次");
+        else if (phone) talkBar.show(StateBar.Kind.PHONE, "這句是手機在收", "照常講完。等「嗶嗶」，下一句就是 Jabra");
         else if (live) talkBar.show(StateBar.Kind.TAP, "點 Typeless 的球", "麥克風好了，等這裡變色再講");
         else if (opening) talkBar.show(StateBar.Kind.HOLD, "等一下", "正在開 Jabra 麥克風，好了會嗶嗶");
         else if (!on) talkBar.show(StateBar.Kind.PROBLEM, "聽寫待命沒有開", "開了才能用耳機收音");

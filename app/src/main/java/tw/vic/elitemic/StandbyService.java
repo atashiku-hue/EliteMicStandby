@@ -72,7 +72,7 @@ public class StandbyService extends Service {
         main.removeCallbacks(checkSource);
         main.removeCallbacks(callDoorCheck);
         callDoorSince = -1;
-        callDoorFailed = directTap = false;
+        callDoorFailed = false;
         resumeMusic = dictated = cueWhenReady = sourceChecked = false;
         mediaGraceUntil = 0;
         releaseMusic();
@@ -187,7 +187,7 @@ public class StandbyService extends Service {
         sourceChecked = true;
         boolean phone = source == SentenceLog.Source.PHONE;
         if (Prefs.riding(this) && (phone || !Prefs.goBeep(this))) cue(!phone); // Otherwise the single beep tells when to speak.
-        if (phone) report("這句是手機在收。點懸浮球停掉，再點一次就換耳機收");
+        if (phone) report("這句是手機在收。講完等「嗶嗶」，下一句就是 Jabra");
     }
     private BluetoothDevice connectedHeadset;
     private long reconnectDeadline;
@@ -237,10 +237,9 @@ public class StandbyService extends Service {
         cueWhenReady = !AUTOMATIC.equals(trigger);
         main.removeCallbacks(playMusic);
         callDoorSince = -1;
-        callDoorFailed = directTap = false;
+        callDoorFailed = false;
         preparedDevice = target.getId();
         automaticHeadset = target.getType() == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ? voice.deviceFor(target) : null;
-        lastRecordingSeen = -1;
         preparedRecording = betweenPhrases = false;
         preparationConfirmed = false;
         trace.beginPreparation(trigger);
@@ -307,7 +306,7 @@ public class StandbyService extends Service {
                 main.removeCallbacks(checkSource);
                 main.postDelayed(checkSource, SOURCE_CHECK_MS);
             } else {
-                main.postDelayed(expirePreparation, PREPARE_MS);
+                main.postDelayed(expirePreparation, betweenPhrases ? BETWEEN_PHRASES_MS : PREPARE_MS);
                 if (cueWhenReady) cue(true);
             }
         }
@@ -389,7 +388,7 @@ public class StandbyService extends Service {
         return false;
     }
     private boolean waitingForMusicToStop() {
-        if (preparedDevice < 0 || (musicHold == null && !directTap) || !playingMedia()) return false;
+        if (preparedDevice < 0 || musicHold == null || !playingMedia()) return false;
         long remaining = mediaGraceUntil - SystemClock.elapsedRealtime();
         if (remaining <= 0) return false;
         main.removeCallbacks(pauseCheck);
@@ -415,28 +414,43 @@ public class StandbyService extends Service {
         mediaQuietSince = -1;
         return false;
     }
-    private long lastRecordingSeen = -1;
-    private static final long RECORDING_TAIL_MS = 1500;
     boolean visibleRecording() { return !audio.getActiveRecordingConfigurations().isEmpty(); }
 
-    // The bubble was tapped while a video plays. Android reports the video as playing for more than a second after it
-    // stopped, so waiting for that loses the opening words. Open the headset now and give the video time to stop.
-    // Never ask for the audio focus here: the dictation app holds it, and could give up when it loses it.
-    private static final long MEDIA_STOP_MS = 3000;
-    private boolean directTap, mediaWon;
-    private boolean nativeIdle() {
-        if (!visibleRecording()) mediaWon = false;
-        if (preparedDevice < 0 && !Prefs.keepVoiceReady(this) && visibleRecording() && !mediaWon) {
-            boolean playing = playingMedia();
-            AudioDeviceInfo port = target(audio.getCommunicationDevice());
-            if (port != null) {
-                beginPreparation(port, "直接點懸浮球");
-                directTap = playing;
-                if (playing) mediaGraceUntil = SystemClock.elapsedRealtime() + MEDIA_STOP_MS;
-                resumeMusic = playing || stoppedByDictation; // Some players do not continue by themselves.
+    // The ZenFone log of 12/31 12:39: a phrase that began on the phone stayed there to its end, although the headset
+    // was asked for within the same second. Those phrases came back empty or invented. With the headset left closed the
+    // phone heard the same sentences well, and with the headset open before the tap the headset did. So a phrase that
+    // has begun on the phone keeps the phone, untouched. The headset is opened when it ends, for the next one.
+    private boolean phonePhrase, musicBeforeTap;
+    private boolean handsOff() {
+        if (Prefs.keepVoiceReady(this)) return false;
+        if (visibleRecording()) {
+            if (preparedDevice >= 0) {
+                if (preparationConfirmed || trace.source() != SentenceLog.Source.PHONE) return false;
+                cancelPreparation("耳機還沒接通就開始錄，整句留給手機收");
+            }
+            if (!phonePhrase) {
+                phonePhrase = true;
+                musicBeforeTap = playingMedia() || stoppedByDictation;
+                if (Prefs.riding(this)) cue(false);
             }
             stoppedByDictation = false;
+            return true;
         }
+        if (!phonePhrase) return false;
+        phonePhrase = false;
+        AudioDeviceInfo port = target(audio.getCommunicationDevice());
+        if (port == null) return false;
+        beginPreparation(port, "上一句講完，先開好");
+        betweenPhrases = dictated = true;
+        main.removeCallbacks(expirePreparation);
+        main.postDelayed(expirePreparation, BETWEEN_PHRASES_MS);
+        resumeMusic = musicBeforeTap; // Some players do not continue by themselves.
+        // Without this the music comes back and the next phrase starts on the phone again.
+        if (Prefs.riding(this) || resumeMusic) holdMusic();
+        return false;
+    }
+    private boolean nativeIdle() {
+        if (handsOff()) return true;
         if (preparedDevice >= 0) {
             boolean recording = visibleRecording();
             if (recording != preparedRecording) {
@@ -453,32 +467,13 @@ public class StandbyService extends Service {
             }
             return false;
         }
-        if (Prefs.keepVoiceReady(this)) {
-            lastRecordingSeen = -1;
-            return false;
-        }
-        long now = SystemClock.elapsedRealtime();
-        if (visibleRecording()) {
-            lastRecordingSeen = now;
-            return false;
-        }
-        if (lastRecordingSeen >= 0) {
-            long remaining = RECORDING_TAIL_MS - (now - lastRecordingSeen);
-            if (remaining > 0) {
-                main.removeCallbacks(afterRecording);
-                main.postDelayed(afterRecording, remaining);
-                return false;
-            }
-            lastRecordingSeen = -1;
-        }
-        return true;
+        return !Prefs.keepVoiceReady(this);
     }
-    private final Runnable afterRecording = this::queue;
     private final AudioManager.OnModeChangedListener modes=m->queue();
     private final AudioManager.OnCommunicationDeviceChangedListener routes=d->queue();
     private final AudioManager.AudioRecordingCallback recordings=new AudioManager.AudioRecordingCallback(){
         @Override public void onRecordingConfigChanged(List<AudioRecordingConfiguration> configs){
-            if(listening && !SoundCheckActivity.busy()) {
+            if(listening && !SoundCheckActivity.measuring) {
                 trace.recordingChanged(configs);
                 if (!Prefs.keepVoiceReady(StandbyService.this)) queue();
             }
@@ -507,12 +502,10 @@ public class StandbyService extends Service {
     }
     static final String STAGE = "stage", IDLE = "idle", OPENING = "opening", READY = "ready", WARMING = "warming", HEADSET = "headset", PHONE = "phone", PLAYING = "playing";
     /**
-     * Android names the headset as the microphone at once, but the voice link opens most of a second later.
-     * Words said in between are lost, and the dictation app fills the hole with a guess. LEAD_MS counts from the open link.
+     * The opening words were misheard when they were said about 0.3 s after the tap, even with the headset already open.
+     * Counted from the tap, or from the open link when that comes later.
      */
-    static final long LEAD_MS = 800, NEXT_PHRASE_MS = 300;
-    /** Set by the reading test, which compares starting at once with waiting. */
-    static volatile boolean noLead;
+    static final long LEAD_MS = 800;
     /** When the voice link was last seen open, in elapsedRealtime. */
     static volatile long linkOpenedAt;
     private long onHeadsetSince = -1;
@@ -524,10 +517,9 @@ public class StandbyService extends Service {
         }
         long now = SystemClock.elapsedRealtime();
         if (onHeadsetSince < 0) onHeadsetSince = now;
-        if (!noLead && !told) {
+        if (!told) {
             if (preparedDevice >= 0 && !preparationConfirmed) return true; // prepared() looks again until the link is open.
-            long remaining = NEXT_PHRASE_MS - (now - onHeadsetSince);
-            if (preparedDevice >= 0) remaining = Math.max(remaining, LEAD_MS - (now - linkOpenedAt));
+            long remaining = LEAD_MS - (now - Math.max(onHeadsetSince, preparedDevice >= 0 ? linkOpenedAt : 0));
             if (remaining > 0) {
                 main.removeCallbacks(leadOver);
                 main.postDelayed(leadOver, remaining);
@@ -640,6 +632,7 @@ public class StandbyService extends Service {
         if(!Prefs.permitted(this)){stopWithError(new SecurityException("permission revoked"));return;}
         try{
             if (SoundCheckActivity.busy()) {
+                phonePhrase = false;
                 if (preparedDevice >= 0 || pauseRequestDeadline != 0) { pauseRequestDeadline = 0; cancelPreparation("收音比較中"); }
                 release();
                 voice.reset();
@@ -658,7 +651,6 @@ public class StandbyService extends Service {
                 if (call) cancelPreparation("通話或通訊模式優先");
                 else if (hasExternalMicrophone()) cancelPreparation("USB 或有線麥克風優先");
                 else if (playingMedia() && !waitingForMusicToStop()) {
-                    mediaWon = visibleRecording(); // Do not fight over the headset for the rest of this phrase.
                     cancelPreparation("系統仍偵測到媒體播放");
                 }
                 else if (candidate == null || candidate.getId() != preparedDevice) {
@@ -692,7 +684,7 @@ public class StandbyService extends Service {
                 release();
                 voice.reset();
                 policy.reset();
-                report(Prefs.riding(this) ? "騎車模式：按耳機暫停音樂，聽到嗶嗶再點懸浮球"
+                report(phonePhrase ? "這句是手機在收。講完等「嗶嗶」，下一句就是 Jabra" : Prefs.riding(this) ? "騎車模式：按耳機暫停音樂，聽到嗶嗶再點懸浮球"
                     : "日常模式：已讓出語音通道，可使用原生通透與媒體；等待系統出現錄音");
                 if (resumePending) {
                     resumePending = false;

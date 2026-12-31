@@ -21,7 +21,8 @@ final class SentenceLog {
     static final String EARLY = "還沒嗶嗶就開始了";
     private final SharedPreferences prefs;
     private Source first, last = Source.UNKNOWN;
-    private String startedAt, trigger = "";
+    static final String DIRECT = "直接點懸浮球";
+    private String startedAt, trigger = "", how = "";
     private boolean opening, early;
     private long started, switched;
 
@@ -59,6 +60,7 @@ final class SentenceLog {
             first = source;
             started = now;
             early = opening;
+            how = trigger.isEmpty() && source == Source.PHONE ? DIRECT : trigger;
             startedAt = new SimpleDateFormat("MM-dd HH:mm:ss", Locale.ROOT).format(new Date());
         } else if (source != last) switched = now;
         last = source;
@@ -67,7 +69,7 @@ final class SentenceLog {
         if (first == null) return;
         String who = first == last ? first.label
             : first.label + " → " + last.label + "（第 " + (switched - started < 1000 ? "0." + (switched - started) / 100 : String.valueOf((switched - started) / 1000)) + " 秒換）";
-        String line = startedAt + "　" + who + "　" + (now - started) / 1000 + " 秒" + (trigger.isEmpty() ? "" : "　" + trigger + (early ? "，" + EARLY : ""));
+        String line = startedAt + "　" + who + "　" + (now - started) / 1000 + " 秒" + (how.isEmpty() ? "" : "　" + how + (early ? "，" + EARLY : ""));
         first = null;
         last = Source.UNKNOWN;
         String[] old = prefs.getString(KEY, "").split("\n");

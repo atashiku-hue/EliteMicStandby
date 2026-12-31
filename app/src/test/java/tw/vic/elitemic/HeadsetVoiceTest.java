@@ -247,12 +247,12 @@ public class HeadsetVoiceTest {
             service.recording=true;
             callback.onRecordingConfigChanged(java.util.List.of());
             idle();
-            assertTrue(profile.isAudioConnected(jabra));
+            assertFalse("A phrase that has begun is not touched",profile.isAudioConnected(jabra));
             service.recording=false;
             callback.onRecordingConfigChanged(java.util.List.of());
             idle();
-            assertTrue("Keep the headset for the next phrase",profile.isAudioConnected(jabra));
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(10));
+            assertTrue("Open for the next phrase",profile.isAudioConnected(jabra));
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(14));
             assertNull(audio.getCommunicationDevice());
             assertFalse(profile.isAudioConnected(jabra));
         } finally {ctl.destroy();}
@@ -285,12 +285,12 @@ public class HeadsetVoiceTest {
             service.recording=true;
             recordings.onRecordingConfigChanged(java.util.List.of());
             idle();
-            assertTrue("Recording should activate the headset", profile.isAudioConnected(jabra));
+            assertFalse("A phrase that has begun is not touched",profile.isAudioConnected(jabra));
             service.recording=false;
             recordings.onRecordingConfigChanged(java.util.List.of());
             idle();
-            assertTrue("Keep the headset for the next phrase",profile.isAudioConnected(jabra));
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(10));
+            assertTrue("Open for the next phrase",profile.isAudioConnected(jabra));
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(14));
             assertFalse("Finishing dictation should release the headset",profile.isAudioConnected(jabra));
             assertNull(audio.getCommunicationDevice());
         } finally { ctl.destroy(); }
