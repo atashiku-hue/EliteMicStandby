@@ -27,12 +27,16 @@ final class JabraLink {
         private final StringBuilder lines = new StringBuilder();
         private final long start = android.os.SystemClock.elapsedRealtime();
         synchronized void add(String line) {
+            android.util.Log.i(TAG, line);
             if (lines.length() > 6000) return;
             lines.append(String.format(Locale.ROOT, "%6.1f 秒  ", (android.os.SystemClock.elapsedRealtime() - start) / 1000.0)).append(line).append('\n');
         }
         @Override public synchronized String toString() { return lines.toString(); }
     }
+    static final String TAG = "EliteMic";
     private volatile Trace trace = new Trace();
+    /** A fixed word for a test run over USB, next to the sentences above. */
+    private static void result(String word) { android.util.Log.i(TAG, "RESULT " + word); }
     String report() { String text = trace.toString(); return text.isEmpty() ? "還沒有連過" : text; }
     static final class Refused extends IOException {
         final int code;
@@ -117,8 +121,10 @@ final class JabraLink {
         log.add("App " + BuildConfig.VERSION_NAME + "，" + android.os.Build.MODEL + "，Android " + android.os.Build.VERSION.RELEASE);
         JabraState found = state.copy();
         String problem = "耳機有連上手機，但設定那條線沒有回應。多半是 Jabra Sound+ 還在背景佔著";
+        boolean tried = false;
         try {
             List<Way> ways = source.ways(found, log);
+            tried = true;
             for (int round = 1; round <= ROUNDS; round++) {
                 for (Way way : ways) {
                     if (state.phase != JabraState.Phase.CONNECTING) return; // Closed on purpose meanwhile.
@@ -129,6 +135,7 @@ final class JabraLink {
                         publish(found);
                         loadRest();
                         log.add("設定讀完：等化器" + (state.eq == null ? "沒有" : "有") + "，按鍵 " + state.buttons.size() + " 個，韌體 " + state.firmware);
+                        result("ready");
                         return;
                     }
                     Thread.sleep(pauseMs);
@@ -149,6 +156,7 @@ final class JabraLink {
         next.problem = problem;
         next.busy = !found.name.isEmpty(); // The headset is there; its control line did not answer.
         publish(next);
+        result(tried ? "no-answer" : "not-ready");
     }
     private boolean answers(Way way, JabraState found, Trace log) {
         Pipe opened;
@@ -301,6 +309,31 @@ final class JabraLink {
             int candidate = order[(at + i) % order.length];
             if ((s.modes & candidate) != 0) { setMode(candidate); return; }
         }
+    }
+    /** Goes through the sound modes once and puts the first one back. Only used by PhoneCheck. */
+    void checkModes() {
+        if (!state.ready()) { result("modes-skipped"); return; }
+        edit(s -> {
+            int first = s.mode;
+            boolean right = true;
+            try {
+                for (int mode : new int[] {JabraState.MODE_HEARTHROUGH, JabraState.MODE_ANC, JabraState.MODE_OFF}) {
+                    if ((s.modes & mode) != 0) right &= switched(s, mode);
+                }
+            } finally { right &= switched(s, first); }
+            readStrength(s);
+            result(right ? "modes-ok" : "modes-wrong");
+            return right;
+        });
+        worker.execute(() -> result("modes-done"));
+    }
+    private boolean switched(JabraState s, int mode) throws IOException, InterruptedException {
+        write(SOUND_MODE, 1, mode);
+        Thread.sleep(SETTLE_MS);
+        s.mode = readMode();
+        trace.add("試模式 " + mode + "，耳機回 " + s.mode);
+        Thread.sleep(pauseMs); // Long enough to hear it.
+        return s.mode == mode;
     }
     void setHearThrough(int level) {
         edit(s -> {

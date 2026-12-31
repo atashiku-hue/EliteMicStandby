@@ -64,6 +64,30 @@ public class JabraLinkTest {
         assertFalse(link.report(), link.report().contains("22:33"));
     }
 
+    private static String log() {
+        StringBuilder all = new StringBuilder();
+        for (org.robolectric.shadows.ShadowLog.LogItem item : org.robolectric.shadows.ShadowLog.getLogsForTag(JabraLink.TAG)) all.append(item.msg).append('\n');
+        return all.toString();
+    }
+    @Test public void theUsbCheckSwitchesEveryModeAndPutsTheFirstBack() throws Exception {
+        connect();
+        until("said ready", () -> log().contains("RESULT ready"));
+        int first = s().mode;
+        link.checkModes();
+        until("checked", () -> log().contains("RESULT modes-done"));
+        assertTrue(log(), log().contains("RESULT modes-ok"));
+        for (int mode : new int[] {1, 2, 4}) assertTrue(log(), log().contains("試模式 " + mode + "，耳機回 " + mode));
+        assertEquals(first, s().mode);
+    }
+    @Test public void theUsbCheckSaysWhyItCouldNotRun() throws Exception {
+        link.checkModes();
+        assertTrue(log(), log().contains("RESULT modes-skipped"));
+        buds.unreachable = new IOException("refused by AA:BB:CC:11:22:33");
+        link.attach(screen);
+        until("gave up", () -> log().contains("RESULT no-answer"));
+        assertFalse(log(), log().contains("22:33"));
+    }
+
     @Test public void framesMatchThePublishedBytes() {
         assertArrayEquals(Gnp.bytes(4,9,7,0x88,0x13,0xbe,1,4),Gnp.request(7,Gnp.WRITE,0x13be,Gnp.bytes(1,4)).encode());
         assertEquals(0x47,Gnp.u8(Gnp.request(1,Gnp.READ,0x1202,Gnp.bytes(1)).encode(),3));
