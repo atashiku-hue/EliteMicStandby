@@ -187,7 +187,7 @@ public class StandbyService extends Service {
         sourceChecked = true;
         boolean phone = source == SentenceLog.Source.PHONE;
         if (Prefs.riding(this) && (phone || !Prefs.goBeep(this))) cue(!phone); // Otherwise the single beep tells when to speak.
-        if (phone) report("這句是手機在收。講完等「嗶嗶」，下一句就是 Jabra");
+        if (phone) report(phoneNote());
     }
     private BluetoothDevice connectedHeadset;
     private long reconnectDeadline;
@@ -419,7 +419,8 @@ public class StandbyService extends Service {
     // The ZenFone log of 12/31 12:39: a phrase that began on the phone stayed there to its end, although the headset
     // was asked for within the same second. Those phrases came back empty or invented. With the headset left closed the
     // phone heard the same sentences well, and with the headset open before the tap the headset did. So a phrase that
-    // has begun on the phone keeps the phone, untouched. The headset is opened when it ends, for the next one.
+    // has begun on the phone keeps the phone, untouched. At 13:08 the headset was open in time and still made 30 mistakes
+    // where the phone made 2, so it is opened for the next phrase only in riding mode, where it was asked for.
     private boolean phonePhrase, musicBeforeTap;
     private boolean handsOff() {
         if (Prefs.keepVoiceReady(this)) return false;
@@ -438,6 +439,7 @@ public class StandbyService extends Service {
         }
         if (!phonePhrase) return false;
         phonePhrase = false;
+        if (!Prefs.riding(this)) return false;
         AudioDeviceInfo port = target(audio.getCommunicationDevice());
         if (port == null) return false;
         beginPreparation(port, "上一句講完，先開好");
@@ -446,9 +448,10 @@ public class StandbyService extends Service {
         main.postDelayed(expirePreparation, BETWEEN_PHRASES_MS);
         resumeMusic = musicBeforeTap; // Some players do not continue by themselves.
         // Without this the music comes back and the next phrase starts on the phone again.
-        if (Prefs.riding(this) || resumeMusic) holdMusic();
+        holdMusic();
         return false;
     }
+    private String phoneNote() { return Prefs.riding(this) ? "這句是手機在收。講完等「嗶嗶」，下一句就是 Jabra" : "這句是手機在收，照常講完就好"; }
     private boolean nativeIdle() {
         if (handsOff()) return true;
         if (preparedDevice >= 0) {
@@ -684,8 +687,8 @@ public class StandbyService extends Service {
                 release();
                 voice.reset();
                 policy.reset();
-                report(phonePhrase ? "這句是手機在收。講完等「嗶嗶」，下一句就是 Jabra" : Prefs.riding(this) ? "騎車模式：按耳機暫停音樂，聽到嗶嗶再點懸浮球"
-                    : "日常模式：已讓出語音通道，可使用原生通透與媒體；等待系統出現錄音");
+                report(phonePhrase ? phoneNote() : Prefs.riding(this) ? "騎車模式：按耳機暫停音樂，聽到嗶嗶再點懸浮球"
+                    : "直接點球，用手機收。要用 Jabra，先點講話頁的輸入框");
                 if (resumePending) {
                     resumePending = false;
                     main.removeCallbacks(playMusic);

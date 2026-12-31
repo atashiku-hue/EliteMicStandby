@@ -21,11 +21,15 @@ import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** The same sentence through the headset and through the phone, and which Bluetooth channel the headset uses. */
+/**
+ * The same sentences through the headset and through the phone. The headset is recorded from the moment its link opens
+ * and for longer, because its voice may only become clear after a while.
+ */
 public class SoundCheckActivity extends Activity {
-    static final String SENTENCE = "今天是十二月三十一日，我測試四十四隻石獅子，七點七分寄出十四封信。";
+    static final String SENTENCE = String.join("\n", ReadingActivity.SENTENCES);
     static final String[] WAYS = {"Jabra", "手機麥克風"};
-    static final int SECONDS = 10;
+    static final int[] SECONDS = {30, 12};
+    private static final int PART = 10;
     /** The standby service lets go of the headset while this is set. */
     static volatile long busyUntil;
     /** Our own recording is running. It is no phrase, so it is not written down. */
@@ -55,7 +59,7 @@ public class SoundCheckActivity extends Activity {
         box.setPadding(ui.dp(20), ui.dp(20), ui.dp(20), ui.dp(28));
         box.addView(ui.strong("錄音比較", 22));
         step = new StateBar(ui, false);
-        step.show(StateBar.Kind.WAIT, "還沒開始", "同一句，Jabra 念一次，手機念一次。大約 40 秒");
+        step.show(StateBar.Kind.WAIT, "還沒開始", "這兩句，先對 Jabra 一直重念 30 秒，再對手機念一次。大約 1 分鐘");
         box.addView(step, ui.below(8));
         LinearLayout road = ui.card(box);
         channel = ui.strong("", 17);
@@ -69,7 +73,7 @@ public class SoundCheckActivity extends Activity {
         });
         road.addView(settings, ui.below(10));
         LinearLayout card = ui.card(box);
-        sentence = ui.strong(SENTENCE, 22);
+        sentence = ui.strong(SENTENCE, 20);
         card.addView(sentence, Ui.fill());
         start = ui.button("開始", true);
         start.setOnClickListener(v -> {
@@ -209,7 +213,10 @@ public class SoundCheckActivity extends Activity {
     }
     @android.annotation.SuppressLint("MissingPermission") // begin() asks for the microphone first.
     private String once(int way, File folder) throws Exception {
-        tell(StateBar.Kind.HOLD, "先不要念", (way == 0 ? "1／2　正在接 Jabra" : "2／2　換成手機麥克風"), -1);
+        for (int left = 3; left > 0 && !stopped; left--) {
+            tell(StateBar.Kind.HOLD, "準備 " + left, way == 0 ? "1／2　Jabra。等一下兩句一直重念，念到停" : "2／2　手機。兩句念一次就好", -1);
+            SystemClock.sleep(1000);
+        }
         AudioRecord record = null;
         long asked = SystemClock.elapsedRealtime();
         try {
@@ -237,42 +244,43 @@ public class SoundCheckActivity extends Activity {
             String format = "";
             AudioRecordingConfiguration config = record.getActiveRecordingConfiguration();
             if (config != null) format = "系統給 " + config.getFormat().getSampleRate() + " Hz；";
-            // Two seconds to get ready, with the microphone already open so nothing is lost at the start.
-            long ready = SystemClock.elapsedRealtime() + 2000;
-            for (long left; (left = ready - SystemClock.elapsedRealtime()) > 0 && !stopped; ) {
-                tell(StateBar.Kind.HOLD, "準備 " + (left + 999) / 1000, (way + 1) + "／2　等一下用" + (way == 0 ? " Jabra " : "手機") + "收音", -1);
-                record.read(part, 0, part.length);
-            }
             beep(way == 0);
             StateBar.Kind now = way == 0 ? StateBar.Kind.HEADSET : StateBar.Kind.PHONE;
-            tell(now, "現在念", "還有 " + SECONDS + " 秒", 0);
-            short[] pcm = new short[SoundCheck.RATE * SECONDS];
+            String task = way == 0 ? "兩句一直重念" : "兩句念一次";
+            tell(now, "現在念", task + "，還有 " + SECONDS[way] + " 秒", 0);
+            short[] pcm = new short[SoundCheck.RATE * SECONDS[way]];
             int length = 0, shown = -1;
             double loudest = -100;
-            // The beep itself is dropped.
-            long from = SystemClock.elapsedRealtime() + 350;
             while (length < pcm.length && !stopped) {
                 int got = record.read(part, 0, Math.min(part.length, pcm.length - length));
                 if (got < 0) throw new IllegalStateException("讀不到聲音（" + got + "）");
-                if (SystemClock.elapsedRealtime() < from) continue;
                 System.arraycopy(part, 0, pcm, length, got);
                 length += got;
                 loudest = Math.max(loudest, level(part, got));
                 if (length * 5 / SoundCheck.RATE == shown) continue;
                 shown = length * 5 / SoundCheck.RATE; // Five times a second.
-                int left = SECONDS - length / SoundCheck.RATE;
-                tell(now, "現在念", (loudest > -45 ? "有聽到聲音" : "還沒聽到聲音") + "，還有 " + left + " 秒", length / (double) pcm.length);
+                int left = SECONDS[way] - length / SoundCheck.RATE;
+                tell(now, "現在念", task + "。" + (loudest > -45 ? "有聽到聲音" : "還沒聽到聲音") + "，還有 " + left + " 秒", length / (double) pcm.length);
                 if (shown % 5 == 0) loudest = -100;
             }
             tell(StateBar.Kind.WAIT, "可以停了", way == 0 ? "等一下換手機" : "正在算", -1);
             AudioDeviceInfo end = record.getRoutedDevice();
             String moved = end != null && end.getType() == wanted ? "" : "；中途換了麥克風";
             try (FileOutputStream out = new FileOutputStream(new File(folder, ClipProvider.NAMES[way]))) { out.write(SoundCheck.wav(pcm, length)); }
-            return format + new SoundCheck(pcm, length) + String.format(Locale.ROOT, "；%.2f 秒打開", opened / 1000.0) + moved;
+            return format + new SoundCheck(pcm, length) + String.format(Locale.ROOT, "；%.2f 秒打開", opened / 1000.0) + moved + (way == 0 ? byTime(pcm, length) : "");
         } finally {
             if (record != null) { try { record.stop(); } catch (IllegalStateException unavailable) { } record.release(); }
             if (way == 0) audio.clearCommunicationDevice();
         }
+    }
+    /** Voice and noise for each ten seconds since the link opened. */
+    static String byTime(short[] pcm, int length) {
+        StringBuilder all = new StringBuilder();
+        for (int from = 0; from + SoundCheck.RATE * PART <= length; from += SoundCheck.RATE * PART) {
+            SoundCheck part = new SoundCheck(java.util.Arrays.copyOfRange(pcm, from, from + SoundCheck.RATE * PART), SoundCheck.RATE * PART);
+            all.append(String.format(Locale.ROOT, "\n　第 %d-%d 秒：講話 %.0f dB，底噪 %.0f dB", from / SoundCheck.RATE, from / SoundCheck.RATE + PART, part.speechDb, part.noiseDb));
+        }
+        return all.toString();
     }
     private static double level(short[] pcm, int count) {
         double sum = 1;

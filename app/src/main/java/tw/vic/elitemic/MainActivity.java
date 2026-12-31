@@ -757,7 +757,7 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         boolean opening = StandbyService.OPENING.equals(stage);
         if (warming) talkBar.show(StateBar.Kind.HOLD, "先不要講", Prefs.goBeep(this) ? "聽到「嗶」再講" : "等這裡變綠再講");
         else if (StandbyService.HEADSET.equals(stage)) talkBar.show(StateBar.Kind.HEADSET, "現在講", "Jabra 正在收。講完再點一次球");
-        else if (phone) talkBar.show(StateBar.Kind.PHONE, "這句是手機在收", "照常講完。等「嗶嗶」，下一句就是 Jabra");
+        else if (phone) talkBar.show(StateBar.Kind.PHONE, "這句是手機在收", Prefs.riding(this) ? "照常講完。等「嗶嗶」，下一句就是 Jabra" : "照常講完就好");
         else if (live) talkBar.show(StateBar.Kind.TAP, "點 Typeless 的球", "麥克風好了，等這裡變色再講");
         else if (opening) talkBar.show(StateBar.Kind.HOLD, "等一下", "正在開 Jabra 麥克風，好了會嗶嗶");
         else if (!on) talkBar.show(StateBar.Kind.PROBLEM, "聽寫待命沒有開", "開了才能用耳機收音");

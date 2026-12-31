@@ -203,7 +203,6 @@ public class RidingModeTest {
     }
     @Test public void aTapWhileAVideoPlaysMakesTheNextPhraseReady() {
         MainActivity.talking = false;
-        Prefs.of(app).edit().putBoolean(Prefs.RIDING,false).commit();
         music(true); wait(8000);
         record(phoneMic()); wait(500); // The player notices the dictation a moment later, without telling us.
         shadowOf(audio).setIsMusicActive(false);
@@ -212,7 +211,7 @@ public class RidingModeTest {
         record(null);
         wait(1000);
         assertTrue(voice());
-        assertEquals("Two beeps: the next one is the headset's",List.of(true),service.cues);
+        assertEquals("Low for the phone, then two beeps for the headset",List.of(false,true),service.cues);
         assertNotNull("The video may not cut in between two phrases",shadowOf(audio).getLastAudioFocusRequest());
         wait(5000);
         assertTrue(voice());
@@ -339,13 +338,26 @@ public class RidingModeTest {
         assertTrue(log[1],log[1].contains("手機　2 秒　直接點懸浮球"));
     }
     @Test public void withoutANextPhraseTheHeadsetIsGivenBackSoon() {
-        Prefs.of(app).edit().putBoolean(Prefs.RIDING,false).commit();
         record(phoneMic()); wait(3000); record(null);
         wait(5000);
         assertTrue(voice());
         wait(9000);
         assertFalse(voice());
         assertEquals(0,playKeys());
+    }
+    /** 13:08 on 12/31: the headset made 30 mistakes where the phone made 2. */
+    @Test public void onOrdinaryDaysEveryDirectTapStaysOnThePhone() {
+        Prefs.of(app).edit().putBoolean(Prefs.RIDING,false).commit();
+        for (int phrase = 0; phrase < 3; phrase++) {
+            record(phoneMic()); wait(3000); record(null);
+            for (int i = 0; i < 20; i++) { wait(200); assertFalse(voice()); assertNull(audio.getCommunicationDevice()); }
+        }
+        assertTrue(service.cues.isEmpty());
+        assertEquals(0,service.beeps);
+        assertEquals(StandbyService.IDLE,stage());
+        assertTrue("Asked for, it still opens",service.prepareOnce());
+        wait(1000);
+        assertTrue(voice());
     }
     /** The ZenFone log of 12/31 12:39: the headset was let go 2 s before the tap, then asked for again during the phrase. */
     @Test public void aPhraseSoonAfterLettingGoIsNotTouched() {
@@ -410,7 +422,7 @@ public class RidingModeTest {
             for (int i = 0; i < 40; i++) { wait(200); assertFalse(voice()); }
             assertSame("Taking the focus away could end the dictation",before,shadowOf(audio).getLastAudioFocusRequest());
             record(null); wait(1500);
-            assertTrue(voice());
+            assertEquals(riding,voice());
             wait(15000);
             assertFalse(voice());
         }

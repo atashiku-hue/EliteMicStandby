@@ -47,6 +47,15 @@ public class SoundCheckTest {
         assertEquals(360, broken.zeroMs, 5);
         assertTrue(broken.toString(), broken.drops >= 3);
     }
+    @Test public void aVoiceThatClearsUpLaterIsSeenInTheParts() {
+        short[] pcm = java.util.Arrays.copyOf(voice(3700), SoundCheck.RATE * 25);
+        System.arraycopy(voice(3700), 0, pcm, SoundCheck.RATE * 10, SoundCheck.RATE * 10);
+        for (int i = 0; i < SoundCheck.RATE * 10; i++) pcm[i] = (short) (pcm[i] / 10);
+        String[] parts = SoundCheckActivity.byTime(pcm, pcm.length).trim().split("\n");
+        assertEquals("Only whole parts", 2, parts.length);
+        assertTrue(parts[0] + parts[1], parts[0].contains("第 0-10 秒") && parts[1].contains("第 10-20 秒"));
+        assertNotEquals(parts[0].substring(parts[0].indexOf("講話")), parts[1].substring(parts[1].indexOf("講話")));
+    }
     @Test public void silenceIsNotCalledSpeech() {
         assertFalse(new SoundCheck(new short[160000], 160000).heard());
         assertTrue(new SoundCheck(new short[160000], 160000).toString().startsWith("沒收到講話"));

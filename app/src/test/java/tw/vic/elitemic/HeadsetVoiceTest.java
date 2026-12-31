@@ -251,7 +251,7 @@ public class HeadsetVoiceTest {
             service.recording=false;
             callback.onRecordingConfigChanged(java.util.List.of());
             idle();
-            assertTrue("Open for the next phrase",profile.isAudioConnected(jabra));
+            assertFalse("Not opened by itself",profile.isAudioConnected(jabra));
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(14));
             assertNull(audio.getCommunicationDevice());
             assertFalse(profile.isAudioConnected(jabra));
@@ -289,7 +289,7 @@ public class HeadsetVoiceTest {
             service.recording=false;
             recordings.onRecordingConfigChanged(java.util.List.of());
             idle();
-            assertTrue("Open for the next phrase",profile.isAudioConnected(jabra));
+            assertFalse("Not opened by itself",profile.isAudioConnected(jabra));
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(14));
             assertFalse("Finishing dictation should release the headset",profile.isAudioConnected(jabra));
             assertNull(audio.getCommunicationDevice());

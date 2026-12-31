@@ -104,7 +104,7 @@ public class ReadingActivity extends Activity {
         box.addView(start, ui.below(10));
         results = ui.column();
         box.addView(results, Ui.fill());
-        Button deeper = ui.button("進階：錄音比較（不經過 Typeless）", false);
+        Button deeper = ui.button("錄 Jabra 的聲音給 Claude 聽（1 分鐘）", false);
         deeper.setOnClickListener(v -> startActivity(new Intent(this, SoundCheckActivity.class)));
         box.addView(deeper, ui.below(16));
         box.addView(ui.text("字只留在這一頁，離開就沒了。按「複製結果」才會帶走。", 13, ui.quiet), ui.below(10));
