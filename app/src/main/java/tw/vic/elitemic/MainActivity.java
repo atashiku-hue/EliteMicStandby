@@ -158,7 +158,7 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         }
     }
     private String stage() { return prefs.getBoolean("enabled", false) ? prefs.getString(StandbyService.STAGE, StandbyService.IDLE) : "off"; }
-    private boolean live() { String stage = stage(); return StandbyService.READY.equals(stage) || StandbyService.HEADSET.equals(stage) || StandbyService.PHONE.equals(stage); }
+    private boolean live() { String stage = stage(); return StandbyService.READY.equals(stage) || StandbyService.WARMING.equals(stage) || StandbyService.HEADSET.equals(stage) || StandbyService.PHONE.equals(stage); }
     private void unlockWords() {
         boxTimer.removeCallbacks(shutBox);
         boolean opened = !boxOpen;
@@ -386,6 +386,8 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         LinearLayout more = ui.card(column);
         ui.heading(more, "進階");
         gesture = ui.line(more, "用耳機手勢開麥克風").toggle((button, on) -> { VoiceCommand.setEnabled(this, on); render(); });
+        ui.line(more, "可以講的時候嗶一聲").note("點球以後 Jabra 要一下子才接通，等嗶再講才不會吃字").toggle((button, on) ->
+            prefs.edit().putBoolean(Prefs.GO_BEEP, on).apply()).show(Prefs.goBeep(this));
         always = ui.line(more, "持續開啟耳麥").note("不用等，但通透和音質可能一直受影響").toggle((button, on) -> {
             prefs.edit().putBoolean(Prefs.KEEP_VOICE_READY, on).apply();
             wake();
@@ -470,7 +472,7 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
             Toast.makeText(this, "複製好了，貼給 Claude", Toast.LENGTH_SHORT).show();
         });
         column.addView(copyTrace, ui.below(10));
-        Button compare = ui.button("念稿測試：看 Typeless 有沒有吃字", false);
+        Button compare = ui.button("念稿測試：看開頭有沒有被吃掉", false);
         compare.setOnClickListener(v -> startActivity(new Intent(this, ReadingActivity.class)));
         column.addView(compare, ui.below(10));
         column.addView(ui.text("字只留在這支手機，按清空就沒了。這一頁開著，螢幕不會自己關。", 13, ui.quiet), ui.below(10));
@@ -723,8 +725,9 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
     private void renderDictation(JabraState s) {
         boolean on = prefs.getBoolean("enabled", false);
         String stage = on ? prefs.getString(StandbyService.STAGE, StandbyService.IDLE) : "off";
-        boolean phone = StandbyService.PHONE.equals(stage), live = StandbyService.READY.equals(stage) || StandbyService.HEADSET.equals(stage);
-        String headline = phone ? "這句是手機在收" : StandbyService.HEADSET.equals(stage) ? "耳機正在收" : StandbyService.READY.equals(stage) ? "可以講了"
+        boolean phone = StandbyService.PHONE.equals(stage), warming = StandbyService.WARMING.equals(stage),
+            live = warming || StandbyService.READY.equals(stage) || StandbyService.HEADSET.equals(stage);
+        String headline = warming ? "先不要講，等嗶" : phone ? "這句是手機在收" : StandbyService.HEADSET.equals(stage) ? "耳機正在收" : StandbyService.READY.equals(stage) ? "可以講了"
             : StandbyService.OPENING.equals(stage) ? "正在開麥克風…" : on ? "待命中" : "沒有開啟";
         int color = phone ? ui.orange : on ? ui.mint : ui.quiet;
         stageTitle.setText(headline);
@@ -752,7 +755,8 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
             : (assistant == null ? "試驗。按耳機的語音助理鍵" : "試驗。" + assistant) + "就準備好，不用等音樂。第一次手機會問用哪個 App，選這一個");
         always.show(Prefs.keepVoiceReady(this));
         boolean opening = StandbyService.OPENING.equals(stage);
-        if (StandbyService.HEADSET.equals(stage)) talkBar.show(StateBar.Kind.HEADSET, "現在講", "Jabra 正在收。講完再點一次球");
+        if (warming) talkBar.show(StateBar.Kind.HOLD, "先不要講", Prefs.goBeep(this) ? "Jabra 正在接通，聽到「嗶」再講" : "Jabra 正在接通，等這裡變綠再講");
+        else if (StandbyService.HEADSET.equals(stage)) talkBar.show(StateBar.Kind.HEADSET, "現在講", "Jabra 正在收。講完再點一次球");
         else if (phone) talkBar.show(StateBar.Kind.PHONE, "這句是手機在收", "想用 Jabra：點球停掉，再點一次");
         else if (live) talkBar.show(StateBar.Kind.TAP, "點 Typeless 的球", "麥克風好了，等這裡變色再講");
         else if (opening) talkBar.show(StateBar.Kind.HOLD, "等一下", "正在開 Jabra 麥克風，好了會嗶嗶");

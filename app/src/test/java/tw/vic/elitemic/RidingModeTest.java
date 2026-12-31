@@ -27,6 +27,8 @@ public class RidingModeTest {
     public static class Riding extends HeadsetVoiceTest.NativeModeService {
         final java.util.ArrayList<Boolean> cues = new java.util.ArrayList<>();
         @Override void cue(boolean good) { cues.add(good); super.cue(good); }
+        int beeps;
+        @Override void go() { beeps++; super.go(); }
         /** The system opens the headset link when it is asked for as the communication device. */
         BluetoothHeadset link;
         BluetoothDevice earbuds;
@@ -128,6 +130,44 @@ public class RidingModeTest {
         assertEquals(2,log.length);
         assertTrue(log[0],log[0].contains("耳機　3 秒　按耳機暫停音樂"));
         assertTrue(log[1],log[1].contains("耳機　6 秒"));
+    }
+    private String stage() { return Prefs.of(app).getString(StandbyService.STAGE,""); }
+    @Test public void aTapTellsWhenToSpeakOnlyAfterTheLinkIsReallyOpen() {
+        Prefs.of(app).edit().putBoolean(Prefs.RIDING,false).commit();
+        service.answers = false; // Android already names the headset, but its link is still closed.
+        record(headsetMic());
+        wait(700);
+        assertFalse(voice());
+        assertEquals(StandbyService.WARMING,stage());
+        assertEquals(0,service.beeps);
+        profile.startVoiceRecognition(jabra);
+        wait(500);
+        assertEquals("Open, but not settled",StandbyService.WARMING,stage());
+        assertEquals(0,service.beeps);
+        wait(700);
+        assertEquals(StandbyService.HEADSET,stage());
+        assertEquals(1,service.beeps);
+        wait(5000);
+        assertEquals("Once for each phrase",1,service.beeps);
+        record(null); wait(3000);
+        record(headsetMic()); wait(100);
+        assertEquals(StandbyService.WARMING,stage());
+        wait(400);
+        assertEquals("The link stayed open, so the next phrase starts sooner",StandbyService.HEADSET,stage());
+        assertEquals(2,service.beeps);
+        record(null);
+    }
+    @Test public void theBeepCanBeTurnedOffAndThePhoneNeverGetsIt() {
+        Prefs.of(app).edit().putBoolean(Prefs.GO_BEEP,false).commit();
+        record(headsetMic()); wait(3000);
+        assertEquals(StandbyService.HEADSET,stage());
+        assertEquals(0,service.beeps);
+        record(null); wait(1000);
+        Prefs.of(app).edit().putBoolean(Prefs.GO_BEEP,true).commit();
+        record(phoneMic()); wait(3000);
+        assertEquals(StandbyService.PHONE,stage());
+        assertEquals(0,service.beeps);
+        record(null);
     }
     @Test public void aPhraseStartedBeforeTheBeepsIsNamed() {
         assertTrue(service.prepareOnce());

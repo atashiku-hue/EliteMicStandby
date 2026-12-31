@@ -14,14 +14,21 @@ import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
 
-/** The person reads two sentences to the dictation app, through the headset and then through the phone. This page marks the text that comes back. */
+/**
+ * The person reads two sentences to the dictation app, twice. Either to compare two ways to begin on the headset,
+ * or the headset with the phone. This page marks the text that comes back.
+ */
 public class ReadingActivity extends Activity {
     static final String[] SENTENCES = {
         "下午我要去新竹找客戶，先確認樣品有沒有寄出，再回公司整理報價單。",
         "金魚的水溫不要一次降太多，換水之前先量溫度，再慢慢把水加進去。"};
     static final int ROUNDS = 4;
+    /** WAIT: speak after the beep. HUM: speak at once, but say "um" first. PLAIN: the headset as it is every day. PHONE: the phone microphone. */
+    enum Way { WAIT, HUM, PLAIN, PHONE }
+    static final Way[] BEGINNINGS = {Way.WAIT, Way.WAIT, Way.HUM, Way.HUM}, MICROPHONES = {Way.PLAIN, Way.PLAIN, Way.PHONE, Way.PHONE};
+    private Way[] plan = BEGINNINGS;
     enum Step { IDLE, SWITCHING, TAP, OPENING, SPEAK, TYPING, SHOWN, DONE }
-    private static final long TICK_MS = 100, SWITCH_MS = 1500, LATE_MS = 4000, QUIET_MS = 1500, NO_TEXT_MS = 15000, SHOW_MS = 3000;
+    private static final long TICK_MS = 100, SWITCH_MS = 2500, REST_MS = 1500, LATE_MS = 4000, QUIET_MS = 1500, NO_TEXT_MS = 15000, SHOW_MS = 3000;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable ticker = this::tick;
@@ -31,17 +38,25 @@ public class ReadingActivity extends Activity {
     private TextView sentence;
     private final TextView[] marks = new TextView[ROUNDS];
     private EditText words;
-    private Button start, again, copy;
+    private Button start, other, again, copy;
     private LinearLayout results;
     private ScrollView scroll;
     private final String[] lines = new String[ROUNDS];
+    private final int[] mistakes = new int[ROUNDS];
     Step step = Step.IDLE;
     private int round;
     private long since, opened, heard, lastEdit, spoken;
     private boolean late;
 
-    static boolean headset(int round) { return round < ROUNDS / 2; }
-    private static String name(int round) { return headset(round) ? "Jabra" : "手機"; }
+    boolean headset(int round) { return plan[round] != Way.PHONE; }
+    private String name(int round) {
+        switch (plan[round]) {
+            case WAIT: return "等嗶";
+            case HUM: return "先嗯";
+            case PHONE: return "手機";
+            default: return "Jabra";
+        }
+    }
 
     @Override public void onCreate(Bundle saved) {
         requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
@@ -95,8 +110,11 @@ public class ReadingActivity extends Activity {
         });
         box.addView(copy, ui.below(10));
         start = ui.button("開始", true);
-        start.setOnClickListener(v -> begin());
+        start.setOnClickListener(v -> begin(plan));
         box.addView(start, ui.below(10));
+        other = ui.button("改比 Jabra 和手機", false);
+        other.setOnClickListener(v -> begin(plan == BEGINNINGS ? MICROPHONES : BEGINNINGS));
+        box.addView(other, ui.below(10));
         results = ui.column();
         box.addView(results, Ui.fill());
         Button deeper = ui.button("進階：錄音比較（不經過 Typeless）", false);
@@ -108,7 +126,7 @@ public class ReadingActivity extends Activity {
         scroll.setFillViewport(true);
         scroll.addView(box);
         setContentView(scroll);
-        bar.show(StateBar.Kind.WAIT, "還沒開始", "同樣兩句，Jabra 念一次，手機念一次。大約 1 分半");
+        bar.show(StateBar.Kind.WAIT, "還沒開始", "比兩種開頭：等「嗶」再念，和先說「嗯」再念。都用 Jabra，共 4 句，大約 1 分半");
         render();
     }
     boolean recording() { return !audio.getActiveRecordingConfigurations().isEmpty(); }
@@ -118,7 +136,8 @@ public class ReadingActivity extends Activity {
             if (port.getType() == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || port.getType() == AudioDeviceInfo.TYPE_BLE_HEADSET) return true;
         return false;
     }
-    private void begin() {
+    private void begin(Way[] chosen) {
+        plan = chosen;
         if (!Prefs.of(this).getBoolean("enabled", false) || !Prefs.permitted(this)) { bar.show(StateBar.Kind.PROBLEM, "聽寫待命沒有開", "回上一頁按「開啟」，再來一次"); return; }
         if (!connected()) { bar.show(StateBar.Kind.PROBLEM, "手機沒看到 Jabra", "戴好、連上手機，再按開始"); return; }
         if (recording()) { bar.show(StateBar.Kind.PROBLEM, "有 App 正在錄音", "先把 Typeless 停掉，再按開始"); return; }
@@ -136,8 +155,9 @@ public class ReadingActivity extends Activity {
                 late = false; opened = heard = spoken = 0;
                 sentence.setText(SENTENCES[round % SENTENCES.length]);
                 words.setText("");
-                if (headset(round)) giveBack(); else hold();
-                bar.show(StateBar.Kind.WAIT, "等一下", "第 " + (round + 1) + " 句，用 " + name(round) + " 收音。先看一眼要念的句子");
+                hold(); // Every sentence starts with the headset closed, like the first one of the day.
+                StandbyService.noLead = plan[round] == Way.HUM;
+                bar.show(StateBar.Kind.WAIT, "等一下", "第 " + (round + 1) + " 句，" + (plan[round] == Way.WAIT ? "聽到「嗶」才念" : plan[round] == Way.HUM ? "先說「嗯」再念" : "用 " + name(round) + " 收音") + "。先看一眼稿");
                 scroll.scrollTo(0, 0);
                 break;
             case TAP:
@@ -147,7 +167,7 @@ public class ReadingActivity extends Activity {
                 break;
             case OPENING:
                 opened = since;
-                bar.show(StateBar.Kind.HOLD, "先不要念", headset(round) ? "正在換到 Jabra" : "手機正在開麥克風");
+                bar.show(StateBar.Kind.HOLD, "先不要念", plan[round] == Way.HUM || !headset(round) ? "等這裡變色" : "等「嗶」一聲");
                 break;
             case SPEAK:
                 spoken = since;
@@ -160,9 +180,10 @@ public class ReadingActivity extends Activity {
                 break;
             case DONE:
                 giveBack();
+                StandbyService.noLead = false;
                 words.clearFocus();
                 getSystemService(InputMethodManager.class).hideSoftInputFromWindow(words.getWindowToken(), 0);
-                bar.show(StateBar.Kind.DONE, "測完了", "按「複製結果給 Claude」");
+                bar.show(StateBar.Kind.DONE, "測完了", total(0) + "，" + total(ROUNDS / 2) + "。按「複製結果給 Claude」");
                 break;
             default:
         }
@@ -173,7 +194,7 @@ public class ReadingActivity extends Activity {
         if (step == Step.IDLE || step == Step.DONE) return;
         long now = SystemClock.elapsedRealtime(), passed = now - since;
         boolean on = recording();
-        if (!headset(round)) hold();
+        if (!headset(round) || step == Step.SWITCHING && passed < REST_MS) hold(); else giveBack();
         switch (step) {
             case SWITCHING:
                 if (passed < SWITCH_MS) break;
@@ -185,8 +206,9 @@ public class ReadingActivity extends Activity {
             case OPENING:
                 if (!on) { enter(Step.TYPING); break; }
                 if (!headset(round)) { if (passed >= 500) enter(Step.SPEAK); break; }
-                if (StandbyService.HEADSET.equals(stage())) { if (heard == 0) heard = now; if (now - heard >= 300) enter(Step.SPEAK); }
-                else if (passed >= LATE_MS) { late = true; enter(Step.SPEAK); }
+                if (heard == 0 && (StandbyService.HEADSET.equals(stage()) || StandbyService.WARMING.equals(stage()))) heard = now;
+                if (StandbyService.HEADSET.equals(stage())) { if (plan[round] != Way.HUM || now - heard >= 300) enter(Step.SPEAK); }
+                else if (heard == 0 && passed >= LATE_MS) { late = true; enter(Step.SPEAK); }
                 break;
             case SPEAK:
                 if (!on) enter(Step.TYPING);
@@ -203,14 +225,18 @@ public class ReadingActivity extends Activity {
         }
         if (step == Step.SPEAK) {
             boolean phone = !headset(round) || late;
-            bar.show(phone ? StateBar.Kind.PHONE : StateBar.Kind.HEADSET, "現在念", (late ? "Jabra 沒接上，這句是手機在收。" : (headset(round) ? "Jabra " : "手機") + "正在收。")
+            bar.show(phone ? StateBar.Kind.PHONE : StateBar.Kind.HEADSET, plan[round] == Way.HUM ? "先「嗯」再念" : "現在念", (late ? "Jabra 沒接上，這句是手機在收。" : (headset(round) ? "Jabra " : "手機") + "正在收。")
                 + "念完再點一次球（" + (now - spoken) / 1000 + " 秒）");
         }
         if (step != Step.DONE) main.postDelayed(ticker, TICK_MS);
     }
     private void judge() {
-        ReadingScore score = new ReadingScore(SENTENCES[round % SENTENCES.length], words.getText().toString());
-        String wait = !headset(round) ? "" : late ? "，Jabra 沒接上，手機收的" : heard == 0 ? "，還沒接上就停了" : String.format(java.util.Locale.ROOT, "，%.1f 秒接上", (heard - opened) / 1000.0);
+        ReadingScore score = new ReadingScore(SENTENCES[round % SENTENCES.length], plan[round] == Way.HUM ? withoutHum(words.getText().toString()) : words.getText().toString());
+        mistakes[round] = score.empty ? score.total : score.mistakes();
+        long link = StandbyService.linkOpenedAt;
+        String wait = !headset(round) ? "" : late ? "，Jabra 沒接上，手機收的" : link < opened ? "，沒看到 Jabra 接通"
+            : String.format(java.util.Locale.ROOT, "，Jabra %.1f 秒才接通", (link - opened) / 1000.0);
+        if (headset(round) && spoken > 0) wait += String.format(java.util.Locale.ROOT, "，%.1f 秒叫你念", (spoken - opened) / 1000.0);
         String title = (round + 1) + " " + name(round) + "：" + score;
         lines[round] = title + wait + "\n出來的字：" + (words.length() == 0 ? "（空白）" : words.getText().toString().replace('\n', ' '));
         LinearLayout card = ui.card(results);
@@ -220,6 +246,8 @@ public class ReadingActivity extends Activity {
             score.empty || score.mistakes() == 0 ? score.toString() : "這句差 " + score.mistakes() + " 字",
             (score.empty || score.mistakes() == 0 ? "" : score + "。") + (round + 1 < ROUNDS ? "馬上換下一句" : "這是最後一句"));
     }
+    static String withoutHum(String text) { return text.replaceFirst("^[\\s，。、…]*[嗯恩呃唔]+", ""); }
+    private String total(int first) { return name(first) + "差 " + (mistakes[first] + mistakes[first + 1]) + " 字"; }
     private CharSequence marked(ReadingScore score) {
         SpannableStringBuilder text = new SpannableStringBuilder();
         for (ReadingScore.Part part : score.parts) {
@@ -238,12 +266,14 @@ public class ReadingActivity extends Activity {
             .append("｜App ").append(BuildConfig.VERSION_NAME).append("｜").append(Build.MODEL).append(" Android ").append(Build.VERSION.RELEASE);
         for (int i = 0; i < SENTENCES.length; i++) all.append("\n稿").append(i + 1).append("：").append(SENTENCES[i]);
         for (String line : lines) if (line != null) all.append('\n').append(line);
+        if (step == Step.DONE) all.append("\n合計：").append(total(0)).append("，").append(total(ROUNDS / 2));
         return all.toString();
     }
     private void render() {
         boolean running = step != Step.IDLE && step != Step.DONE;
         for (int i = 0; i < ROUNDS; i++) {
             boolean here = running && i == round, over = lines[i] != null;
+            marks[i].setText((i + 1) + " " + name(i));
             marks[i].setBackground(ui.shape(here ? ui.text : over ? ui.mintSoft : ui.raised, 10));
             marks[i].setTextColor(here ? ui.page : over ? ui.mint : ui.quiet);
         }
@@ -251,6 +281,8 @@ public class ReadingActivity extends Activity {
         start.setTextColor(step == Step.DONE ? ui.text : ui.onMint);
         start.setBackground(ui.pressable(ui.shape(step == Step.DONE ? ui.raised : ui.mint, 16)));
         start.setVisibility(running ? android.view.View.GONE : android.view.View.VISIBLE);
+        other.setText(plan == BEGINNINGS ? "改比 Jabra 和手機" : "改比兩種開頭");
+        other.setVisibility(running ? android.view.View.GONE : android.view.View.VISIBLE);
         again.setVisibility(running && step != Step.SHOWN ? android.view.View.VISIBLE : android.view.View.GONE);
         copy.setVisibility(step == Step.DONE ? android.view.View.VISIBLE : android.view.View.GONE);
     }
@@ -269,6 +301,7 @@ public class ReadingActivity extends Activity {
         super.onStop();
         if (step == Step.IDLE || step == Step.DONE) return;
         giveBack();
+        StandbyService.noLead = false;
         main.removeCallbacks(ticker);
         step = Step.IDLE;
         bar.show(StateBar.Kind.PROBLEM, "測到一半離開了", "按「開始」重新來");

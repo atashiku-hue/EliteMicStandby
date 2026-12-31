@@ -27,7 +27,7 @@ public final class PrepareTile extends TileService implements SharedPreferences.
         boolean open = !StandbyService.IDLE.equals(stage) && Prefs.of(this).getBoolean("enabled", false);
         tile.setState(open ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
         tile.setLabel("準備聽寫");
-        tile.setSubtitle(StandbyService.PHONE.equals(stage) ? "手機在收" : StandbyService.HEADSET.equals(stage) ? "耳機在收"
+        tile.setSubtitle(StandbyService.PHONE.equals(stage) ? "手機在收" : StandbyService.WARMING.equals(stage) ? "等嗶再講" : StandbyService.HEADSET.equals(stage) ? "耳機在收"
             : StandbyService.READY.equals(stage) ? "可以講了" : StandbyService.OPENING.equals(stage) ? "正在開" : null);
         tile.setIcon(Tiles.icon(Glyph.Kind.MIC));
         tile.updateTile();

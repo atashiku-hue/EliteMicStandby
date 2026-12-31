@@ -100,7 +100,7 @@ public class ScreensTest {
     }
     @Test @Config(qualifiers = "w411dp-h1100dp-night-xhdpi") public void readingPageShowsEveryStep() throws Exception {
         try (ActivityController<ReadingTest.Page> c = Robolectric.buildActivity(ReadingTest.Page.class).setup()) {
-            ReadingTest.walk(c.get(), name -> { try { picture(c.get(), "read-" + name); } catch (Exception problem) { throw new AssertionError(problem); } });
+            ReadingTest.walk(c.get(), true, name -> { try { picture(c.get(), "read-" + name); } catch (Exception problem) { throw new AssertionError(problem); } });
         }
     }
     private static <T extends View> T find(View root, Class<T> kind, String text) {

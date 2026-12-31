@@ -186,7 +186,7 @@ public class StandbyService extends Service {
         if (source == SentenceLog.Source.UNKNOWN) return;
         sourceChecked = true;
         boolean phone = source == SentenceLog.Source.PHONE;
-        if (Prefs.riding(this)) cue(!phone);
+        if (Prefs.riding(this) && (phone || !Prefs.goBeep(this))) cue(!phone); // Otherwise the single beep tells when to speak.
         if (phone) report("這句是手機在收。點懸浮球停掉，再點一次就換耳機收");
     }
     private BluetoothDevice connectedHeadset;
@@ -299,6 +299,7 @@ public class StandbyService extends Service {
         }
         if (!preparationConfirmed) {
             preparationConfirmed = true;
+            linkOpenedAt = SystemClock.elapsedRealtime();
             trace.confirmPreparation();
             main.removeCallbacks(expirePreparation);
             if (visibleRecording()) {
@@ -504,11 +505,53 @@ public class StandbyService extends Service {
                 new Intent(this,StandbyService.class).setAction(TOGGLE_RIDING),PendingIntent.FLAG_IMMUTABLE)).build())
             .addAction(new Notification.Action.Builder(null,"停止",stop).build()).build();
     }
-    static final String STAGE = "stage", IDLE = "idle", OPENING = "opening", READY = "ready", HEADSET = "headset", PHONE = "phone", PLAYING = "playing";
+    static final String STAGE = "stage", IDLE = "idle", OPENING = "opening", READY = "ready", WARMING = "warming", HEADSET = "headset", PHONE = "phone", PLAYING = "playing";
+    /**
+     * Android names the headset as the microphone at once, but the voice link opens most of a second later.
+     * Words said in between are lost, and the dictation app fills the hole with a guess. LEAD_MS counts from the open link.
+     */
+    static final long LEAD_MS = 800, NEXT_PHRASE_MS = 300;
+    /** Set by the reading test, which compares starting at once with waiting. */
+    static volatile boolean noLead;
+    /** When the voice link was last seen open, in elapsedRealtime. */
+    static volatile long linkOpenedAt;
+    private long onHeadsetSince = -1;
+    private boolean told;
+    private boolean warmingUp(SentenceLog.Source source) {
+        if (source != SentenceLog.Source.HEADSET) {
+            if (!visibleRecording()) { onHeadsetSince = -1; told = false; }
+            return false;
+        }
+        long now = SystemClock.elapsedRealtime();
+        if (onHeadsetSince < 0) onHeadsetSince = now;
+        if (!noLead && !told) {
+            if (preparedDevice >= 0 && !preparationConfirmed) return true; // prepared() looks again until the link is open.
+            long remaining = NEXT_PHRASE_MS - (now - onHeadsetSince);
+            if (preparedDevice >= 0) remaining = Math.max(remaining, LEAD_MS - (now - linkOpenedAt));
+            if (remaining > 0) {
+                main.removeCallbacks(leadOver);
+                main.postDelayed(leadOver, remaining);
+                return true;
+            }
+            if (Prefs.goBeep(this)) go();
+        }
+        told = true;
+        return false;
+    }
+    private final Runnable leadOver = this::queue;
+    /** One short beep: speak now. */
+    void go() {
+        try {
+            ToneGenerator tone = new ToneGenerator(AudioManager.STREAM_VOICE_CALL, 70);
+            tone.startTone(ToneGenerator.TONE_PROP_BEEP, 110);
+            main.postDelayed(tone::release, 600);
+        } catch (RuntimeException unavailable) { /* The page shows it too. */ }
+    }
     private void publishStage() {
         SentenceLog.Source source = visibleRecording() ? trace.source() : SentenceLog.Source.UNKNOWN;
+        boolean warming = warmingUp(source);
         String stage = source == SentenceLog.Source.PHONE ? PHONE
-            : source == SentenceLog.Source.HEADSET ? HEADSET
+            : source == SentenceLog.Source.HEADSET ? (warming ? WARMING : HEADSET)
             : preparedDevice < 0 && pauseRequestDeadline == 0 ? IDLE
             : preparationConfirmed ? READY : OPENING;
         SharedPreferences prefs = Prefs.of(this);
