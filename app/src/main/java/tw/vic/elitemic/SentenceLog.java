@@ -18,9 +18,11 @@ final class SentenceLog {
     }
     static final String KEY = "sentences";
     static final int LIMIT = 10;
+    static final String EARLY = "還沒嗶嗶就開始了";
     private final SharedPreferences prefs;
     private Source first, last = Source.UNKNOWN;
     private String startedAt, trigger = "";
+    private boolean opening, early;
     private long started, switched;
 
     SentenceLog(SharedPreferences prefs) { this.prefs = prefs; }
@@ -45,7 +47,9 @@ final class SentenceLog {
             default: return Source.OTHER;
         }
     }
-    void trigger(String value) { trigger = value; }
+    void trigger(String value) { trigger = value; opening = false; }
+    /** True from "prepare" until the headset is confirmed. A phrase that starts in between begins on the phone. */
+    void opening(boolean value) { opening = value; }
     Source current() { return first == null ? Source.UNKNOWN : last; }
 
     void changed(Source source) {
@@ -54,6 +58,7 @@ final class SentenceLog {
         if (first == null) {
             first = source;
             started = now;
+            early = opening;
             startedAt = new SimpleDateFormat("MM-dd HH:mm:ss", Locale.ROOT).format(new Date());
         } else if (source != last) switched = now;
         last = source;
@@ -62,7 +67,7 @@ final class SentenceLog {
         if (first == null) return;
         String who = first == last ? first.label
             : first.label + " → " + last.label + "（第 " + (switched - started) / 1000 + " 秒換）";
-        String line = startedAt + "　" + who + "　" + (now - started) / 1000 + " 秒" + (trigger.isEmpty() ? "" : "　" + trigger);
+        String line = startedAt + "　" + who + "　" + (now - started) / 1000 + " 秒" + (trigger.isEmpty() ? "" : "　" + trigger + (early ? "，" + EARLY : ""));
         first = null;
         last = Source.UNKNOWN;
         String[] old = prefs.getString(KEY, "").split("\n");

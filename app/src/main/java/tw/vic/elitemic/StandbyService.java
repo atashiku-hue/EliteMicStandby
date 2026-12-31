@@ -346,8 +346,12 @@ public class StandbyService extends Service {
     private long mediaQuietSince = -1;
     private static final long MEDIA_RESUME_DELAY_MS = 2500;
     private final AudioManager.AudioPlaybackCallback mediaChanges = new AudioManager.AudioPlaybackCallback() {
-        @Override public void onPlaybackConfigChanged(List<AudioPlaybackConfiguration> configs) { queue(); }
+        @Override public void onPlaybackConfigChanged(List<AudioPlaybackConfiguration> configs) {
+            queue();
+            main.removeCallbacks(mediaSettled); main.postDelayed(mediaSettled,1000); // The player list can be ahead of isMusicActive.
+        }
     };
+    private final Runnable mediaSettled = this::queue;
     private boolean playingMedia() {
         if (audio.isMusicActive()) return true;
         for (AudioPlaybackConfiguration player : audio.getActivePlaybackConfigurations()) {
@@ -464,7 +468,7 @@ public class StandbyService extends Service {
                 new Intent(this,StandbyService.class).setAction(TOGGLE_RIDING),PendingIntent.FLAG_IMMUTABLE)).build())
             .addAction(new Notification.Action.Builder(null,"停止",stop).build()).build();
     }
-    static final String STAGE = "stage", IDLE = "idle", OPENING = "opening", READY = "ready", HEADSET = "headset", PHONE = "phone";
+    static final String STAGE = "stage", IDLE = "idle", OPENING = "opening", READY = "ready", HEADSET = "headset", PHONE = "phone", PLAYING = "playing";
     private void publishStage() {
         SentenceLog.Source source = visibleRecording() ? trace.source() : SentenceLog.Source.UNKNOWN;
         String stage = source == SentenceLog.Source.PHONE ? PHONE
@@ -473,6 +477,8 @@ public class StandbyService extends Service {
             : preparationConfirmed ? READY : OPENING;
         SharedPreferences prefs = Prefs.of(this);
         if (!stage.equals(prefs.getString(STAGE, ""))) prefs.edit().putString(STAGE, stage).apply();
+        boolean playing = playingMedia();
+        if (playing != prefs.getBoolean(PLAYING, false)) prefs.edit().putBoolean(PLAYING, playing).apply();
     }
     /** Our own locating sound ends like paused music. It must not open the microphone. */
     static volatile long ignoreMediaUntil;
@@ -743,7 +749,7 @@ public class StandbyService extends Service {
         }
     }
     @Override public void onDestroy(){
-        Prefs.of(this).edit().putString(STAGE,IDLE).apply();
+        Prefs.of(this).edit().putString(STAGE,IDLE).putBoolean(PLAYING,false).apply();
         cancelPreparation("待命服務已停止");
         releaseMusic();
         if(trace!=null) trace.stop();

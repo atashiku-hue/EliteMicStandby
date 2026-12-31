@@ -74,8 +74,11 @@ public class ScreensTest {
             picture(a, theme + "-6-eq");
             a.open(4);
             picture(a, theme + "-7-buttons");
+            Prefs.of(a).edit().putString(StandbyService.STAGE, StandbyService.IDLE).putBoolean(StandbyService.PLAYING, true).commit();
             a.open(5);
             picture(a, theme + "-8-talk");
+            Prefs.of(a).edit().putString(StandbyService.STAGE, StandbyService.READY).commit();
+            picture(a, theme + "-9-talk-ready");
         }
     }
     private static <T extends View> T find(View root, Class<T> kind, String text) {
@@ -97,9 +100,25 @@ public class ScreensTest {
             shadowOf(Looper.getMainLooper()).idle();
             android.widget.EditText words = find(root, android.widget.EditText.class, null);
             assertNotNull(words);
-            assertTrue(words.hasFocus());
-            assertTrue(shadowOf(a.getSystemService(android.view.inputmethod.InputMethodManager.class)).isSoftInputVisible());
             assertTrue("The headset microphone is being prepared", started(StandbyService.PREPARE));
+            org.robolectric.shadows.ShadowInputMethodManager keyboard = shadowOf(a.getSystemService(android.view.inputmethod.InputMethodManager.class));
+            stage(a, StandbyService.OPENING);
+            assertFalse("No bubble before the headset is ready", words.isFocusable() || keyboard.isSoftInputVisible());
+            stage(a, StandbyService.READY);
+            assertTrue(words.hasFocus());
+            assertTrue(keyboard.isSoftInputVisible());
+            stage(a, StandbyService.HEADSET);
+            stage(a, StandbyService.READY);
+            stage(a, StandbyService.IDLE);
+            assertTrue("Typeless may still be writing", words.hasFocus());
+            words.append("耳機收的。");
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(2000));
+            assertTrue("Still correcting", words.hasFocus());
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1500));
+            assertFalse("The bubble leaves with the headset", words.isFocusable() || keyboard.isSoftInputVisible());
+            find(root, android.widget.Button.class, "打字").performClick();
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(60));
+            assertTrue("Typing by hand is not interrupted", words.hasFocus());
             words.setText("第一句。");
             find(root, android.widget.Button.class, "清空").performClick();
             assertEquals(0, words.length());
@@ -112,6 +131,10 @@ public class ScreensTest {
             again.get().open(5);
             assertEquals("第一句。", find(again.get().getWindow().getDecorView(), android.widget.EditText.class, null).getText().toString());
         }
+    }
+    private static void stage(MainActivity activity, String stage) {
+        Prefs.of(activity).edit().putString(StandbyService.STAGE, stage).commit();
+        shadowOf(Looper.getMainLooper()).idle();
     }
     private static boolean started(String action) {
         for (android.content.Intent next; (next = shadowOf(RuntimeEnvironment.getApplication()).getNextStartedService()) != null; )

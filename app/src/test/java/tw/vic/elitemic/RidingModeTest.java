@@ -113,6 +113,32 @@ public class RidingModeTest {
         assertTrue(log[0],log[0].contains("耳機　3 秒　按耳機暫停音樂"));
         assertTrue(log[1],log[1].contains("耳機　6 秒"));
     }
+    @Test public void aPhraseStartedBeforeTheBeepsIsNamed() {
+        assertTrue(service.prepareOnce());
+        record(phoneMic()); wait(4000); record(null);
+        assertTrue(sentences(),sentences().contains("手機"));
+        assertTrue(sentences(),sentences().contains("按準備，"+SentenceLog.EARLY));
+        wait(2000);
+        record(headsetMic()); wait(3000); record(null);
+        assertFalse(sentences(),sentences().split("\n")[0].contains(SentenceLog.EARLY));
+    }
+    /** Reported by Vincent on 12/31: a video in a floating window sends the next phrase to the phone. */
+    @Test public void aFloatingVideoIsPausedBeforeTheHeadsetIsOffered() {
+        music(true); wait(8000);
+        assertEquals("No text field, so no bubble, while the video plays",StandbyService.IDLE,Prefs.of(app).getString(StandbyService.STAGE,StandbyService.IDLE));
+        assertTrue(Prefs.of(app).getBoolean(StandbyService.PLAYING,false));
+        assertTrue(service.prepareOnce());
+        wait(300);
+        assertNotEquals(StandbyService.READY,Prefs.of(app).getString(StandbyService.STAGE,""));
+        music(false); wait(1000);
+        assertFalse(Prefs.of(app).getBoolean(StandbyService.PLAYING,true));
+        assertEquals(StandbyService.READY,Prefs.of(app).getString(StandbyService.STAGE,""));
+        record(headsetMic()); wait(4000); record(null);
+        assertTrue(sentences(),sentences().contains("耳機　4 秒"));
+        wait(14000);
+        assertEquals(StandbyService.IDLE,Prefs.of(app).getString(StandbyService.STAGE,""));
+        assertNotNull("The video gets the sound back",shadowOf(audio).getLastAbandonedAudioFocusRequest());
+    }
     @Test public void pausingWithoutSpeakingLeavesMusicPaused() {
         music(true); wait(2000); music(false); wait(1000);
         assertTrue(voice());

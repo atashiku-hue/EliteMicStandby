@@ -49,11 +49,16 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
     private EditText words;
     private TextView talkStage, talkNote;
     private ImageView talkIcon;
-    private Button talkPrepare, clear;
+    private Button talkPrepare, clear, type, copyTrace;
+    // The bubble follows the text field. Keeping the field shut until the headset is ready keeps the phone's microphone out.
+    private boolean boxOpen, byHand, wordsExpected;
+    private long lastEdit = -10000;
+    private final Handler boxTimer = new Handler(Looper.getMainLooper());
+    private final Runnable shutBox = () -> { if (boxOpen && !byHand && !live()) lockWords(); };
     private LinearLayout lastSentence;
     private View tabBar;
     private int from = BUDS;
-    private String cleared, talkedStage = "";
+    private String cleared;
     private final Runnable keepWords = this::saveWords;
 
     // Settings pages
@@ -142,12 +147,43 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         show(tabBar, target != TALK); // The keyboard needs the room.
         if (target == TALK) {
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-            keyboard();
+            byHand = false;
+            if (live()) unlockWords(); else lockWords();
         } else if (left) {
             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-            words.clearFocus();
-            getSystemService(InputMethodManager.class).hideSoftInputFromWindow(words.getWindowToken(), 0);
+            lockWords();
         }
+    }
+    private String stage() { return prefs.getBoolean("enabled", false) ? prefs.getString(StandbyService.STAGE, StandbyService.IDLE) : "off"; }
+    private boolean live() { String stage = stage(); return StandbyService.READY.equals(stage) || StandbyService.HEADSET.equals(stage) || StandbyService.PHONE.equals(stage); }
+    private void unlockWords() {
+        boxTimer.removeCallbacks(shutBox);
+        boolean opened = !boxOpen;
+        boxOpen = true;
+        words.setFocusableInTouchMode(true);
+        words.setCursorVisible(true);
+        if (opened || !words.hasFocus()) keyboard();
+    }
+    private void lockWords() {
+        boxTimer.removeCallbacks(shutBox);
+        boxOpen = false;
+        words.clearFocus();
+        words.setFocusable(false); // Also takes the bubble away.
+        words.setCursorVisible(false);
+        getSystemService(InputMethodManager.class).hideSoftInputFromWindow(words.getWindowToken(), 0);
+    }
+    private void renderBox(String stage) {
+        if (page != TALK) return;
+        if (StandbyService.HEADSET.equals(stage) || StandbyService.PHONE.equals(stage)) wordsExpected = true;
+        if (live()) unlockWords();
+        else if (boxOpen && !byHand && !boxTimer.hasCallbacks(shutBox)) shutLater();
+    }
+    // Typeless writes a moment after the recording ends, and a person may still be correcting a word.
+    private void shutLater() {
+        long wait = wordsExpected ? 8000 : 3000 - (SystemClock.elapsedRealtime() - lastEdit);
+        wordsExpected = false;
+        boxTimer.removeCallbacks(shutBox);
+        if (wait <= 0) shutBox.run(); else boxTimer.postDelayed(shutBox, wait);
     }
     private void keyboard() {
         words.requestFocus();
@@ -159,7 +195,7 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
     }
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
-        if (focused && page == TALK) keyboard();
+        if (focused && page == TALK && boxOpen) keyboard();
     }
     @SuppressWarnings("deprecation") // The gesture back callback would need a newer minimum version.
     @Override public void onBackPressed() {
@@ -329,7 +365,7 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         });
         riding.title.setTypeface(Ui.MEDIUM);
         riding.title.setTextSize(17);
-        step(ride, "1", "出發前先打開講話頁。前面有輸入框，Typeless 的球才會出現。");
+        step(ride, "1", "出發前先打開講話頁。嗶嗶以後，Typeless 的球才會出現。");
         pauseStep = step(ride, "2", "");
         step(ride, "3", "聽到「嗶嗶」，再點 Typeless 懸浮球講話。");
         step(ride, "4", "講完 12 秒沒有下一句，音樂自己接回去。");
@@ -383,7 +419,8 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         words.setTextSize(20);
         words.setTextColor(ui.text);
         words.setHintTextColor(ui.quiet);
-        words.setHint("點 Typeless 懸浮球講話，字會出現在這裡");
+        words.setHint("點這裡準備講話。聽到嗶嗶，Typeless 的球會自己出現");
+        words.setOnClickListener(v -> { if (!boxOpen && !StandbyService.OPENING.equals(stage())) prepareNow(); });
         words.setGravity(Gravity.TOP | Gravity.START);
         words.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         words.setMinLines(5);
@@ -397,6 +434,9 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
             @Override public void onTextChanged(CharSequence text, int start, int before, int count) { }
             @Override public void afterTextChanged(Editable text) {
                 if (text.length() > 0) cleared = null;
+                lastEdit = SystemClock.elapsedRealtime();
+                wordsExpected = false;
+                if (boxTimer.hasCallbacks(shutBox)) shutLater();
                 renderTalkButtons();
                 words.removeCallbacks(keepWords);
                 words.postDelayed(keepWords, 400);
@@ -422,11 +462,21 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
             else if (!now.isEmpty()) { words.setText(""); cleared = now; }
             renderTalkButtons();
         });
+        type = ui.button("打字", false);
+        type.setOnClickListener(v -> { byHand = true; unlockWords(); render(); });
         actions.addView(copy, Ui.share());
-        LinearLayout.LayoutParams gap = Ui.share();
-        gap.leftMargin = ui.dp(10);
-        actions.addView(clear, gap);
+        for (Button button : new Button[] {type, clear}) {
+            LinearLayout.LayoutParams gap = Ui.share();
+            gap.leftMargin = ui.dp(8);
+            actions.addView(button, gap);
+        }
         column.addView(actions, ui.below(10));
+        copyTrace = ui.button("這句收錯了，複製紀錄", false);
+        copyTrace.setOnClickListener(v -> {
+            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("系統收音紀錄", SystemAudioTrace.report(prefs)));
+            Toast.makeText(this, "複製好了，貼給 Claude", Toast.LENGTH_SHORT).show();
+        });
+        column.addView(copyTrace, ui.below(10));
         column.addView(ui.text("字只留在這支手機，按清空就沒了。這一頁開著，螢幕不會自己關。", 13, ui.quiet), ui.below(10));
         renderTalkButtons();
     }
@@ -707,13 +757,15 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         always.show(Prefs.keepVoiceReady(this));
         talkStage.setText(on ? headline : "聽寫待命沒有開");
         talkStage.setTextColor(phone || live ? color : ui.text);
-        talkNote.setText(phone ? "點懸浮球停掉，再點一次" : live ? "點 Typeless 懸浮球講話" : StandbyService.OPENING.equals(stage) ? "聽到嗶嗶再點懸浮球"
-            : on ? "先按右邊，或暫停音樂" : "開了才能用耳機收音");
+        talkNote.setText(phone ? "點懸浮球停掉，再點一次" : live ? "點 Typeless 懸浮球講話" : StandbyService.OPENING.equals(stage) ? "好了會嗶嗶，球才會出現"
+            : byHand ? "現在點球，會是手機收" : !on ? "開了才能用耳機收音"
+            : prefs.getBoolean(StandbyService.PLAYING, false) ? "影片或音樂在放。點輸入框，會先幫你暫停"
+            : Prefs.riding(this) ? "點輸入框，或暫停音樂" : "點輸入框就會準備");
         ((Glyph) talkIcon.getDrawable()).setColor(color);
         talkPrepare.setText(on ? "準備講話" : "開啟");
         show(talkPrepare, !phone && !live && !StandbyService.OPENING.equals(stage));
-        if (page == TALK && live && !stage.equals(talkedStage) && !words.hasFocus()) keyboard();
-        talkedStage = stage;
+        if (live) byHand = false;
+        renderBox(stage);
         renderSentences();
     }
     private void renderSentences() {
@@ -722,6 +774,7 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         shownSentences = log;
         sentenceList.removeAllViews();
         lastSentence.removeAllViews();
+        show(copyTrace, false);
         if (log.isEmpty()) {
             sentenceList.addView(ui.text("還沒有紀錄。講一句試試，這裡會寫是耳機還是手機收的。", 15, ui.quiet));
             return;
@@ -747,11 +800,14 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
             row.addView(words, Ui.share());
             row.addView(tag);
             sentenceList.addView(row, Ui.fill());
-            if (lastSentence.getChildCount() == 0) lastSentence.addView(newest(parts[0], parts[1], phone, headset), Ui.fill()); // The newest line comes first.
+            if (lastSentence.getChildCount() == 0) { // The newest line comes first.
+                lastSentence.addView(newest(parts[0], parts[1], phone, headset, parts.length > 3 && parts[3].endsWith(SentenceLog.EARLY)), Ui.fill());
+                show(copyTrace, phone);
+            }
         }
     }
-    private TextView newest(String time, String who, boolean phone, boolean headset) {
-        TextView line = ui.text("上一句（" + time.substring(time.indexOf(' ') + 1) + "）：" + who + "收的", 15, phone ? ui.orange : headset ? ui.mint : ui.quiet);
+    private TextView newest(String time, String who, boolean phone, boolean headset, boolean early) {
+        TextView line = ui.text("上一句（" + time.substring(time.indexOf(' ') + 1) + "）：" + who + "收的" + (early ? "，" + SentenceLog.EARLY : ""), 15, phone ? ui.orange : headset ? ui.mint : ui.quiet);
         line.setTypeface(Ui.MEDIUM);
         return line;
     }
@@ -809,6 +865,7 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
     @Override protected void onResume() { super.onResume(); render(); }
     @Override protected void onStop() {
         words.removeCallbacks(keepWords);
+        boxTimer.removeCallbacks(shutBox);
         saveWords();
         prefs.unregisterOnSharedPreferenceChangeListener(this);
         link.detach(this);

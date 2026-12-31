@@ -45,6 +45,7 @@ final class SystemAudioTrace {
     void beginPreparation(String trigger) {
         trackingPreparation = true;
         sentences.trigger(trigger);
+        sentences.opening(!visible); // Dictation that already runs was started directly, not too early.
         phrases = 0;
         recentPhrases.clear();
         firstInput = latestInput = null;
@@ -55,6 +56,7 @@ final class SystemAudioTrace {
         return new java.text.SimpleDateFormat("HH:mm:ss.SSS",java.util.Locale.ROOT).format(new java.util.Date());
     }
     void confirmPreparation() {
+        sentences.opening(false);
         if (trackingPreparation) prefs.edit().putString("prepReady",time()).apply();
     }
     void finishPreparation(String reason) {

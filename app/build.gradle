@@ -11,8 +11,8 @@ android {
         applicationId 'tw.vic.elitemic'
         minSdk 31
         targetSdk 34
-        versionCode 25
-        versionName '0.7.3'
+        versionCode 26
+        versionName '0.7.4'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
