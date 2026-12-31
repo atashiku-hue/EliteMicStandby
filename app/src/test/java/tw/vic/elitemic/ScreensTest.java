@@ -79,6 +79,8 @@ public class ScreensTest {
             picture(a, theme + "-8-talk");
             Prefs.of(a).edit().putString(StandbyService.STAGE, StandbyService.READY).commit();
             picture(a, theme + "-9-talk-ready");
+            Prefs.of(a).edit().putString(StandbyService.STAGE, StandbyService.HEADSET).commit();
+            picture(a, theme + "-10-talk-speak");
         }
     }
     @Test @Config(qualifiers = "w411dp-h1500dp-night-xhdpi") public void comparisonPageShowsBothResults() throws Exception {
@@ -94,6 +96,11 @@ public class ScreensTest {
             org.robolectric.util.ReflectionHelpers.callInstanceMethod(c.get(), "finished", org.robolectric.util.ReflectionHelpers.ClassParameter.from(boolean.class, true));
             picture(c.get(), "compare-2");
             assertNotNull(find(c.get().getWindow().getDecorView(), android.widget.Button.class, "把兩段錄音和數字傳給 Claude"));
+        }
+    }
+    @Test @Config(qualifiers = "w411dp-h1100dp-night-xhdpi") public void readingPageShowsEveryStep() throws Exception {
+        try (ActivityController<ReadingTest.Page> c = Robolectric.buildActivity(ReadingTest.Page.class).setup()) {
+            ReadingTest.walk(c.get(), name -> { try { picture(c.get(), "read-" + name); } catch (Exception problem) { throw new AssertionError(problem); } });
         }
     }
     private static <T extends View> T find(View root, Class<T> kind, String text) {

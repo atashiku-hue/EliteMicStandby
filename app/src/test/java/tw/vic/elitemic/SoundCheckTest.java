@@ -100,7 +100,7 @@ public class SoundCheckTest {
             for (View view : found) if (view instanceof android.widget.Button) view.performClick();
             assertFalse(SoundCheckActivity.busy());
             found.clear();
-            ctl.get().getWindow().getDecorView().findViewsWithText(found, "手機沒看到 Jabra。戴好、連上再按開始。", View.FIND_VIEWS_WITH_TEXT);
+            ctl.get().getWindow().getDecorView().findViewsWithText(found, "戴好、連上，再按開始", View.FIND_VIEWS_WITH_TEXT);
             assertEquals(1, found.size());
         }
     }

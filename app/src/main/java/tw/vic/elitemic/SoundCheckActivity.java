@@ -35,7 +35,8 @@ public class SoundCheckActivity extends Activity {
     private volatile boolean stopped;
     private AudioManager audio;
     private Ui ui;
-    private TextView step, sentence, channel, how;
+    private StateBar step;
+    private TextView sentence, channel, how;
     private Button start, send, copy, settings;
     private LinearLayout results;
     private String report = "";
@@ -50,8 +51,9 @@ public class SoundCheckActivity extends Activity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         LinearLayout box = ui.column();
         box.setPadding(ui.dp(20), ui.dp(20), ui.dp(20), ui.dp(28));
-        box.addView(ui.strong("收音比較", 24));
-        step = ui.text("同一句話念兩次，大約 40 秒。先用 Jabra，再用手機。每次聽到「嗶」再念。手機拿在平常的位置，不要移動。", 16, ui.text);
+        box.addView(ui.strong("錄音比較", 22));
+        step = new StateBar(ui, false);
+        step.show(StateBar.Kind.WAIT, "還沒開始", "同一句，Jabra 念一次，手機念一次。大約 40 秒");
         box.addView(step, ui.below(8));
         LinearLayout road = ui.card(box);
         channel = ui.strong("", 17);
@@ -111,9 +113,9 @@ public class SoundCheckActivity extends Activity {
         boolean modern = headset != null && headset.getType() == AudioDeviceInfo.TYPE_BLE_HEADSET;
         channel.setText(headset == null ? "手機沒看到 Jabra" : "Jabra 現在走" + road(headset));
         how.setText(headset == null ? "戴好、連上手機，這裡會自己更新。"
-            : modern ? "可以按開始了。想換回來，到藍牙設定把 Jabra 的「LE Audio」關掉。"
-            : "想試另一條路：按下面的按鈕，點 Jabra 右邊的齒輪，把「LE Audio」打開，再回來比一次。");
-        settings.setVisibility(headset == null ? android.view.View.GONE : android.view.View.VISIBLE);
+            : modern ? "在這支手機上，LE Audio 會讓 Jabra 一直斷線。按下面的按鈕，點 Jabra 右邊的齒輪，把它關掉。"
+            : "LE Audio 請保持關著，打開會一直斷線。");
+        settings.setVisibility(modern ? android.view.View.VISIBLE : android.view.View.GONE);
     }
     private static String road(AudioDeviceInfo headset) {
         return headset.getType() == AudioDeviceInfo.TYPE_BLE_HEADSET ? " LE Audio" : "傳統藍牙";
@@ -121,16 +123,16 @@ public class SoundCheckActivity extends Activity {
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] grants) {
         super.onRequestPermissionsResult(code, permissions, grants);
         if (grants.length > 0 && grants[0] == PackageManager.PERMISSION_GRANTED) begin();
-        else step.setText("沒有麥克風權限，不能比較。");
+        else step.show(StateBar.Kind.PROBLEM, "沒有麥克風權限", "不能比較");
     }
     private void finished(boolean done) {
         send.setVisibility(done ? android.view.View.VISIBLE : android.view.View.GONE);
         copy.setVisibility(done ? android.view.View.VISIBLE : android.view.View.GONE);
     }
     private void begin() {
-        if (audio.getMode() != AudioManager.MODE_NORMAL) { step.setText("正在通話，等一下再試。"); return; }
-        if (!audio.getActiveRecordingConfigurations().isEmpty()) { step.setText("有別的 App 在錄音。先把 Typeless 停掉再按開始。"); return; }
-        if (headsetOut() == null) { step.setText("手機沒看到 Jabra。戴好、連上再按開始。"); return; }
+        if (audio.getMode() != AudioManager.MODE_NORMAL) { step.show(StateBar.Kind.PROBLEM, "正在通話", "講完再試"); return; }
+        if (!audio.getActiveRecordingConfigurations().isEmpty()) { step.show(StateBar.Kind.PROBLEM, "有別的 App 在錄音", "先把 Typeless 停掉，再按開始"); return; }
+        if (headsetOut() == null) { step.show(StateBar.Kind.PROBLEM, "手機沒看到 Jabra", "戴好、連上，再按開始"); return; }
         start.setEnabled(false);
         finished(false);
         results.removeAllViews();
@@ -143,7 +145,9 @@ public class SoundCheckActivity extends Activity {
         if (Prefs.of(this).getBoolean("enabled", false) && Prefs.permitted(this))
             try { startForegroundService(new Intent(this, StandbyService.class)); } catch (RuntimeException unavailable) { /* It re-checks by itself. */ }
     }
-    private void tell(String words) { main.post(() -> { if (!stopped) step.setText(words); }); }
+    private void tell(StateBar.Kind kind, String big, String small, double part) {
+        main.post(() -> { if (stopped) return; step.show(kind, big, small); if (part >= 0) step.progress(part); });
+    }
 
     private void compare() {
         StringBuilder all = new StringBuilder("收音比較 ").append(android.text.format.DateFormat.format("MM-dd HH:mm", System.currentTimeMillis()))
@@ -169,7 +173,7 @@ public class SoundCheckActivity extends Activity {
         busyUntil = 0;
         main.post(() -> {
             if (stopped) return;
-            step.setText("比好了。可以先各聽一次，再傳給 Claude。");
+            step.show(StateBar.Kind.DONE, "比好了", "可以先各聽一次，再傳給 Claude");
             start.setText("再比一次");
             start.setEnabled(true);
             finished(true);
@@ -201,7 +205,7 @@ public class SoundCheckActivity extends Activity {
     }
     @android.annotation.SuppressLint("MissingPermission") // begin() asks for the microphone first.
     private String once(int way, File folder) throws Exception {
-        tell("第 " + (way + 1) + " 次，" + WAYS[way] + "。等「嗶」…");
+        tell(StateBar.Kind.HOLD, "先不要念", (way == 0 ? "1／2　正在接 Jabra" : "2／2　換成手機麥克風"), -1);
         AudioRecord record = null;
         long asked = SystemClock.elapsedRealtime();
         try {
@@ -229,10 +233,18 @@ public class SoundCheckActivity extends Activity {
             String format = "";
             AudioRecordingConfiguration config = record.getActiveRecordingConfiguration();
             if (config != null) format = "系統給 " + config.getFormat().getSampleRate() + " Hz；";
+            // Two seconds to get ready, with the microphone already open so nothing is lost at the start.
+            long ready = SystemClock.elapsedRealtime() + 2000;
+            for (long left; (left = ready - SystemClock.elapsedRealtime()) > 0 && !stopped; ) {
+                tell(StateBar.Kind.HOLD, "準備 " + (left + 999) / 1000, (way + 1) + "／2　等一下用" + (way == 0 ? " Jabra " : "手機") + "收音", -1);
+                record.read(part, 0, part.length);
+            }
             beep(way == 0);
-            tell("第 " + (way + 1) + " 次，" + WAYS[way] + "。現在念：");
+            StateBar.Kind now = way == 0 ? StateBar.Kind.HEADSET : StateBar.Kind.PHONE;
+            tell(now, "現在念", "還有 " + SECONDS + " 秒", 0);
             short[] pcm = new short[SoundCheck.RATE * SECONDS];
-            int length = 0;
+            int length = 0, shown = -1;
+            double loudest = -100;
             // The beep itself is dropped.
             long from = SystemClock.elapsedRealtime() + 350;
             while (length < pcm.length && !stopped) {
@@ -241,7 +253,14 @@ public class SoundCheckActivity extends Activity {
                 if (SystemClock.elapsedRealtime() < from) continue;
                 System.arraycopy(part, 0, pcm, length, got);
                 length += got;
+                loudest = Math.max(loudest, level(part, got));
+                if (length * 5 / SoundCheck.RATE == shown) continue;
+                shown = length * 5 / SoundCheck.RATE; // Five times a second.
+                int left = SECONDS - length / SoundCheck.RATE;
+                tell(now, "現在念", (loudest > -45 ? "有聽到聲音" : "還沒聽到聲音") + "，還有 " + left + " 秒", length / (double) pcm.length);
+                if (shown % 5 == 0) loudest = -100;
             }
+            tell(StateBar.Kind.WAIT, "可以停了", way == 0 ? "等一下換手機" : "正在算", -1);
             AudioDeviceInfo end = record.getRoutedDevice();
             String moved = end != null && end.getType() == wanted ? "" : "；中途換了麥克風";
             try (FileOutputStream out = new FileOutputStream(new File(folder, ClipProvider.NAMES[way]))) { out.write(SoundCheck.wav(pcm, length)); }
@@ -250,6 +269,11 @@ public class SoundCheckActivity extends Activity {
             if (record != null) { try { record.stop(); } catch (IllegalStateException unavailable) { } record.release(); }
             if (way == 0) audio.clearCommunicationDevice();
         }
+    }
+    private static double level(short[] pcm, int count) {
+        double sum = 1;
+        for (int i = 0; i < count; i++) sum += (double) pcm[i] * pcm[i];
+        return 10 * Math.log10(sum / Math.max(1, count) / (32768.0 * 32768.0));
     }
     private void beep(boolean headset) {
         try {

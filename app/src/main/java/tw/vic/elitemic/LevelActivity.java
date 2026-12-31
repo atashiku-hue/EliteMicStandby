@@ -22,6 +22,7 @@ public final class LevelActivity extends Activity {
     private final AtomicInteger generation=new AtomicInteger();
     private Button start;
     private TextView state;
+    private StateBar bar;
 
     static boolean isMeterSession(int id) {
         return id>0 && id==meterId && SystemClock.elapsedRealtime()<ignoreUntil;
@@ -34,7 +35,10 @@ public final class LevelActivity extends Activity {
         LinearLayout box=ui.column();
         box.setBackgroundColor(ui.page);
         box.setPadding(ui.dp(20),ui.dp(20),ui.dp(20),ui.dp(20));
-        box.addView(ui.strong("量目前輸入的音量",24));
+        box.addView(ui.strong("量目前輸入的音量",22));
+        bar=new StateBar(ui,false);
+        bar.show(StateBar.Kind.WAIT,"還沒開始","先安靜 2 秒，再講話 4 秒");
+        box.addView(bar,ui.below(10));
         LinearLayout card=ui.card(box);
         state=ui.text("",16,ui.text);
         state.setText("先結束浮球聽寫。按開始後先安靜兩秒，再依提示說話四秒。量測使用系統預設錄音輸入，只保留裝置與音量數字。");
@@ -56,7 +60,8 @@ public final class LevelActivity extends Activity {
     private void begin() {
         if(!start.isEnabled())return;
         int token=generation.incrementAndGet();
-        start.setEnabled(false); state.setText("請保持安靜，正在開啟系統預設麥克風");
+        start.setEnabled(false); state.setText("正在量");
+        bar.show(StateBar.Kind.HOLD,"先安靜","正在開麥克風，量 2 秒底噪");
         WORKER.execute(()->capture(token));
     }
     private void eligible(AudioManager audio,int self) {
@@ -112,7 +117,7 @@ public final class LevelActivity extends Activity {
                 AudioRecordingConfiguration config=recorder.getActiveRecordingConfiguration();
                 measurement.frame(frame,port==null?-1:port.getId(),SystemAudioTrace.type(port),config!=null&&config.isClientSilenced());
                 if(++frames==Measurement.QUIET)
-                    runOnUiThread(()->{if(generation.get()==token)state.setText("現在對麥克風說話四秒");});
+                    runOnUiThread(()->{if(generation.get()==token)bar.show(StateBar.Kind.TAP,"現在講話","連續講 4 秒");});
             }
             if(generation.get()!=token)return;
             group=measurement.stableType();
@@ -130,11 +135,13 @@ public final class LevelActivity extends Activity {
                 edit.putString("level."+device,stamp+"　"+outcome);
             edit.apply();
             state.setText(outcome); start.setEnabled(true);
+            boolean worked=device!=null;
+            bar.show(worked?StateBar.Kind.DONE:StateBar.Kind.PROBLEM,worked?"量好了":"沒量成","數字在下面");
         });
     }
     @Override protected void onStop(){
         generation.incrementAndGet();
-        if(!start.isEnabled())state.setText("離開畫面，量測已取消。");
+        if(!start.isEnabled()){state.setText("離開畫面，量測已取消。");bar.show(StateBar.Kind.PROBLEM,"取消了","按開始重新量");}
         start.setEnabled(true);
         super.onStop();
     }

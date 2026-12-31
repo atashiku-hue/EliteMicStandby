@@ -50,8 +50,7 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
 
     // Talk page. Typeless shows its bubble only next to an open text field, so this page always has one.
     private EditText words;
-    private TextView talkStage, talkNote;
-    private ImageView talkIcon;
+    private StateBar talkBar;
     private Button talkPrepare, clear, type, copyTrace;
     // The bubble follows the text field. Keeping the field shut until the headset is ready keeps the phone's microphone out.
     private boolean boxOpen, byHand, wordsExpected;
@@ -403,21 +402,11 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
     // ---- Talk page ----
     private void buildTalk(LinearLayout column) {
         backTitle(column, "講話", TALK);
-        LinearLayout head = ui.row();
-        head.setPadding(ui.dp(4), 0, 0, 0);
-        talkIcon = ui.icon(Glyph.Kind.MIC, ui.mint);
-        head.addView(talkIcon, ui.size(28, 28));
-        LinearLayout state = ui.column();
-        state.setPadding(ui.dp(12), 0, ui.dp(8), 0);
-        talkStage = ui.strong("", 18);
-        talkNote = ui.text("", 13, ui.quiet);
-        state.addView(talkStage);
-        state.addView(talkNote);
-        head.addView(state, Ui.share());
+        talkBar = new StateBar(ui, true);
+        column.addView(talkBar, ui.below(6));
         talkPrepare = ui.button("準備講話", true);
         talkPrepare.setOnClickListener(v -> prepareNow());
-        head.addView(talkPrepare);
-        column.addView(head, ui.below(6));
+        column.addView(talkPrepare, ui.below(10));
 
         words = new EditText(this);
         words.setTextSize(20);
@@ -481,8 +470,8 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
             Toast.makeText(this, "複製好了，貼給 Claude", Toast.LENGTH_SHORT).show();
         });
         column.addView(copyTrace, ui.below(10));
-        Button compare = ui.button("收音比較：Jabra 和手機各念一次", false);
-        compare.setOnClickListener(v -> startActivity(new Intent(this, SoundCheckActivity.class)));
+        Button compare = ui.button("念稿測試：看 Typeless 有沒有吃字", false);
+        compare.setOnClickListener(v -> startActivity(new Intent(this, ReadingActivity.class)));
         column.addView(compare, ui.below(10));
         column.addView(ui.text("字只留在這支手機，按清空就沒了。這一頁開著，螢幕不會自己關。", 13, ui.quiet), ui.below(10));
         renderTalkButtons();
@@ -762,13 +751,15 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
         gesture.note(s.googleAssistant() ? "試驗。耳機現在指定 Google 助理，要先到 Sound+ 改成手機預設助理"
             : (assistant == null ? "試驗。按耳機的語音助理鍵" : "試驗。" + assistant) + "就準備好，不用等音樂。第一次手機會問用哪個 App，選這一個");
         always.show(Prefs.keepVoiceReady(this));
-        talkStage.setText(on ? headline : "聽寫待命沒有開");
-        talkStage.setTextColor(phone || live ? color : ui.text);
-        talkNote.setText(phone ? "點懸浮球停掉，再點一次" : live ? "點 Typeless 懸浮球講話" : StandbyService.OPENING.equals(stage) ? "好了會嗶嗶，球才會出現"
-            : byHand ? "現在點球，會是手機收" : !on ? "開了才能用耳機收音"
+        boolean opening = StandbyService.OPENING.equals(stage);
+        if (StandbyService.HEADSET.equals(stage)) talkBar.show(StateBar.Kind.HEADSET, "現在講", "Jabra 正在收。講完再點一次球");
+        else if (phone) talkBar.show(StateBar.Kind.PHONE, "這句是手機在收", "想用 Jabra：點球停掉，再點一次");
+        else if (live) talkBar.show(StateBar.Kind.TAP, "點 Typeless 的球", "麥克風好了，等這裡變色再講");
+        else if (opening) talkBar.show(StateBar.Kind.HOLD, "等一下", "正在開 Jabra 麥克風，好了會嗶嗶");
+        else if (!on) talkBar.show(StateBar.Kind.PROBLEM, "聽寫待命沒有開", "開了才能用耳機收音");
+        else talkBar.show(StateBar.Kind.WAIT, "待命中", byHand ? "現在點球，會是手機收"
             : prefs.getBoolean(StandbyService.PLAYING, false) ? "影片或音樂在放。點輸入框，會先幫你暫停"
-            : Prefs.riding(this) ? "點輸入框，或暫停音樂" : "點輸入框就會準備");
-        ((Glyph) talkIcon.getDrawable()).setColor(color);
+            : Prefs.riding(this) ? "點輸入框，或暫停音樂，就會準備" : "點輸入框就會準備");
         talkPrepare.setText(on ? "準備講話" : "開啟");
         show(talkPrepare, !phone && !live && !StandbyService.OPENING.equals(stage));
         if (live) byHand = false;

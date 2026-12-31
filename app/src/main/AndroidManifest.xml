@@ -11,6 +11,7 @@
     <application android:label="耳機聽寫待命" android:allowBackup="false" android:dataExtractionRules="@xml/backup_policy"
         android:theme="@android:style/Theme.DeviceDefault.DayNight" android:icon="@drawable/headset">
         <activity android:name=".LevelActivity" android:exported="false"/>
+        <activity android:name=".ReadingActivity" android:exported="false" android:windowSoftInputMode="stateHidden|adjustResize" android:configChanges="orientation|screenSize|screenLayout|uiMode"/>
         <activity android:name=".SoundCheckActivity" android:exported="false" android:configChanges="orientation|screenSize|screenLayout|uiMode"/>
         <!-- Not open to other apps. The share sheet lends the one the person picks a read-only link. -->
         <provider android:name=".ClipProvider" android:authorities="tw.vic.elitemic.clips" android:exported="false" android:grantUriPermissions="true"/>
