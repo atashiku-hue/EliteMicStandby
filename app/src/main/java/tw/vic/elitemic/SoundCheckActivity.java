@@ -199,6 +199,7 @@ public class SoundCheckActivity extends Activity {
         }
         return found;
     }
+    @android.annotation.SuppressLint("MissingPermission") // begin() asks for the microphone first.
     private String once(int way, File folder) throws Exception {
         tell("第 " + (way + 1) + " 次，" + WAYS[way] + "。等「嗶」…");
         AudioRecord record = null;
